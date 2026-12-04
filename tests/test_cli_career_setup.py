@@ -16,7 +16,7 @@ def test_port_is_resolved_before_install_even_for_an_existing_daemon(tmp_path, m
     monkeypatch.setenv("APPLIEDIN_REDIS_URL", "redis://localhost:6379/0")
     monkeypatch.setenv("APPLIEDIN_WEB_PORT", "8787")
     calls = []
-    monkeypatch.setattr(cli, "_wipe_instance", lambda: calls.append("reset") or {})
+    monkeypatch.setattr(cli, "_wipe_instance", lambda who=None: calls.append("reset") or {})
     monkeypatch.setattr(career_ops_setup, "ensure_checkout", lambda p: calls.append(p))
     monkeypatch.setattr(cli, "_live_pid", lambda: 123)
     try:

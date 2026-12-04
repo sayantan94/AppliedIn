@@ -694,7 +694,12 @@ button:disabled { cursor: default; }
 .iconbtn:hover { border-color: var(--border-2); color: var(--fg); background: var(--card); }
 
 /* settings menu */
-.menu-wrap { position: relative; }
+.menu-wrap { position: relative; display: flex; align-items: center; gap: 8px; }
+/* Users sit in the header, not only inside Settings: adding a person is how a
+   second instance comes to exist, so it should not need finding. */
+.users-btn { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.users-add { white-space: nowrap; }
+.menu-item-strong { font-weight: 600; color: var(--fg); }
 .menu {
   position: absolute;
   right: 0;
@@ -706,6 +711,13 @@ button:disabled { cursor: default; }
   box-shadow: var(--shadow-2);
   padding: 8px;
   z-index: 60;
+}
+/* Opened from the user buttons in the top left: pinned under them. */
+.menu.menu-at-user {
+  position: fixed;
+  right: auto;
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
 }
 .menu-t {
   font-size: 11px;
@@ -4582,3 +4594,165 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .ncard:active { transform: translateY(0) scale(.99); }
 .nc-gate { color: color-mix(in srgb, var(--run) 75%, var(--muted)); border-color: color-mix(in srgb, var(--run) 35%, var(--border)); }
 @media (prefers-reduced-motion: reduce) { .bd-seg, .ncard, .rowlk { transition: none; } }
+
+/* ─── Add a person / replace résumé: the guided window ─────────────────── */
+.uwiz {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: rgba(4, 8, 6, 0.6);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: clamp(12px, 6vh, 64px) 16px;
+  overflow-y: auto;
+}
+.uwiz[hidden] { display: none; }
+.uwiz-card {
+  width: min(560px, 100%);
+  background: var(--panel-solid);
+  border: 1px solid var(--border-2);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-2);
+  padding: 22px 24px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.uwiz-card.wide { width: min(760px, 100%); }
+.uwiz-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.uwiz-head h2 { margin: 0; font-size: 19px; font-weight: 650; }
+.uwiz-sub { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+.uwiz-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.uwiz-steps li {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-bottom: 8px;
+  border-bottom: 2px solid var(--border);
+}
+.uwiz-steps b {
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  font-size: 11px;
+  border: 1px solid var(--border-2);
+}
+.uwiz-steps li.on { color: var(--fg); font-weight: 600; border-bottom-color: var(--scan); }
+.uwiz-steps li.on b, .uwiz-steps li.done b {
+  background: var(--scan);
+  color: var(--scan-ink);
+  border-color: var(--scan);
+}
+.uwiz-steps li.done { border-bottom-color: var(--scan); }
+.uwiz-step { display: flex; flex-direction: column; gap: 6px; min-height: 190px; }
+.uwiz-step[hidden] { display: none; }
+.uwiz-label { font-size: 13px; font-weight: 600; margin-top: 8px; }
+.uwiz-opt { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 4px; }
+.uwiz-hint { margin: 0; font-size: 12px; color: var(--muted); }
+.uwiz-step input[type="text"], .uwiz-step input[type="url"], .uwiz-step textarea {
+  padding: 9px 11px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--r-md);
+  background: var(--card-2);
+  color: var(--fg);
+  font: inherit;
+  font-size: 14px;
+  resize: vertical;
+}
+.uwiz-step input:focus-visible, .uwiz-step textarea:focus-visible, .uwiz-drop:focus-visible {
+  outline: 2px solid var(--scan);
+  outline-offset: 1px;
+}
+.uwiz-step input[type="range"] { accent-color: var(--scan); }
+.uwiz-check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; margin-top: 8px; }
+.uwiz-check input { margin-top: 2px; accent-color: var(--scan); }
+.uwiz-drop {
+  flex: 1;
+  min-height: 170px;
+  border: 2px dashed var(--border-2);
+  border-radius: var(--r-lg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-align: center;
+  cursor: pointer;
+  font-size: 14px;
+  padding: 16px;
+}
+.uwiz-drop span { font-size: 12.5px; color: var(--muted); }
+.uwiz-drop:hover, .uwiz-drop.over {
+  border-color: var(--scan);
+  background: color-mix(in srgb, var(--scan) 8%, transparent);
+}
+.uwiz-drop[hidden], .uwiz-busy[hidden], .uwiz-preview[hidden] { display: none; }
+.uwiz-busy {
+  flex: 1;
+  min-height: 170px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.uwiz-spin {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid var(--border-2);
+  border-top-color: var(--scan);
+  animation: uwiz-spin 0.8s linear infinite;
+}
+@keyframes uwiz-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .uwiz-spin { animation: none; } }
+.uwiz-preview { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.uwiz-preview iframe {
+  width: 100%;
+  height: min(58vh, 620px);
+  border: 1px solid var(--border-2);
+  border-radius: var(--r-md);
+  background: #fff;
+}
+.uwiz-warn {
+  margin: 0;
+  font-size: 12.5px;
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  border: 1px solid color-mix(in srgb, var(--run) 45%, transparent);
+  background: color-mix(in srgb, var(--run) 12%, transparent);
+}
+.uwiz-warn[hidden] { display: none; }
+.uwiz-foot { display: flex; align-items: center; gap: 8px; padding-top: 4px; }
+.uwiz-note { flex: 1; font-size: 12.5px; color: var(--muted); min-width: 0; }
+.uwiz-note.bad { color: var(--bad); }
+.uwiz-foot .btn { padding: 9px 16px; font-size: 13.5px; }
+.uwiz-foot .btn[hidden] { display: none; }
+.uwiz-foot .btn:disabled { opacity: 0.55; cursor: default; }
+
+/* the board switcher in the Users panel */
+#m-users-list li { gap: 5px; padding: 8px 0; font-size: 13px; }
+#m-users-list .wd-host { font-weight: 600; }
+#m-users-list .menu-field-row .wd-meta { flex: 1; }
+#m-users-list .btn { padding: 4px 10px; font-size: 12px; }
+.user-here-tag {
+  font-style: normal;
+  font-weight: 500;
+  font-size: 11px;
+  color: var(--scan);
+  margin-left: 6px;
+}
+.menu.menu-at-user { width: 300px; }

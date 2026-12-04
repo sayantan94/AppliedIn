@@ -75,7 +75,8 @@ accepting whatever the parser guessed.
   that is what the search is looking for.
 - Remove anything the parser invented that is not in the list. A skill is a claim
   about a person.
-- Do not get stuck in the skill for long time, add the skills tha are best fit and move on to next step.
+- Do not spend long here. Add the skills that fit best and move on to the next
+  step; a complete application with ten skills beats a stalled one with thirty.
 
 **Résumé.** Even with autofill, confirm the attached filename matches the résumé
 given for this task. A profile that already has an older résumé will show that one

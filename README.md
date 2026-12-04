@@ -166,10 +166,133 @@ submission are needed.
 
 After the one-role flow works, configure discovery.
 
+### Shipped defaults and your private copy
+
+Two files decide what AppliedIn looks for, and each exists in two places:
+
+| | Shipped default (tracked in Git, public) | Your private copy (ignored by Git) |
+| --- | --- | --- |
+| Preferences | [`config/preferences.yaml`](config/preferences.yaml) | `.local/config/preferences.yaml` |
+| Companies | [`config/watchlist.yaml`](config/watchlist.yaml) | `.local/config/watchlist.yaml` |
+
+The shipped files are the repository's defaults. Your private copy, once it
+exists, is used **instead of** the shipped file. It replaces it whole rather than
+merging with it, so a private watchlist is the complete list for that instance.
+
+You rarely need to create the private copy yourself:
+
+- **From the dashboard.** Saving **Job preferences** or adding a company writes
+  the private copy, starting from the shipped file the first time. The tracked
+  files are never modified.
+- **By hand.** Copy the shipped file and edit the copy:
+
+  ```bash
+  mkdir -p .local/config
+  cp config/preferences.yaml .local/config/preferences.yaml
+  cp config/watchlist.yaml   .local/config/watchlist.yaml
+  ```
+
+Preferences are re-read for every job and the watchlist for every discovery run,
+so an edit applies without a restart. To go back to the shipped defaults, delete the private copy.
+
+Private copies are per instance. An instance started with `--port 8788` keeps its
+own under `.local-8788/config/`, so two instances on one machine can search for
+different roles at different companies.
+
+### Run AppliedIn for more than one person
+
+AppliedIn works with no users at all: start it and the dashboard is your own
+default instance. When you want to run it for someone else as well, add them as a
+**user**. Each user is a separate instance with their own directory and their own
+Redis database, so they have their own board, queue, résumé, preferences,
+companies, application identities, approved answers, saved logins and agent
+instructions. One user's instance cannot see or dispatch another's applications,
+and several can run at once.
+
+**From the dashboard.** The top left shows whose board you are on, next to
+**+ Add user**.
+
+1. **+ Add user** opens a three-step window:
+   - **Who**: a short name, and optionally their GitHub profile.
+   - **Résumé**: drop a PDF or a LaTeX `.tex` file. A PDF is transcribed into the
+     house layout by the model, and you are shown the rendered page before
+     anything is kept. Check it against the original: every application is built
+     from it. You can skip this and add it later.
+   - **What they want**: job titles, locations, how picky the match should be,
+     and anything to rule out. Saved as that user's own preferences.
+2. **Create and open** creates them, starts their instance and opens it.
+3. In their board, add the **companies** to watch. Everything saved there belongs
+   to that user alone.
+
+**Switching.** Click the name in the top left. Every board is listed, including
+the unnamed default one, each with a **Switch** button that starts it if needed
+and takes you there. **Replace résumé…** in the same panel works the same way as
+the résumé step above, for the board you are on.
+
+To turn the board you are looking at into a named user, tick **The board I am
+looking at is already theirs** in the first step. Nothing is moved: the board
+keeps its history, and takes its own copy of the résumé it has been using.
+
+A user never borrows another person's material. Until they have a résumé of
+their own, nothing is tailored for them, and the tailor reads a GitHub profile
+only if it is theirs.
+
+Everything about a user lives in `.local-<name>/`, and the list of users in
+`users.local.yaml`. Both are ignored by Git:
+
+| File | What it is |
+| --- | --- |
+| `.local-alex/resume/base.tex` | the résumé their applications are tailored from |
+| `.local-alex/config/preferences.yaml` | their job preferences |
+| `.local-alex/config/watchlist.yaml` | their companies |
+| `.local-alex/.env` | their settings, layered over the shared `.env`: `APPLIEDIN_GITHUB`, apply mode, models, even a different API key |
+| `.local-alex/facts.md` | their approved form answers (created on first run) |
+
+**From the terminal**, the same things:
+
+```bash
+./appliedin user add alex --resume ~/alex-resume.tex --github https://github.com/alex
+./appliedin start  --user alex
+./appliedin status --user alex
+./appliedin stop   --user alex
+./appliedin users                # who exists, and whose instance is running
+./appliedin user default alex    # who a command with no --user means
+./appliedin user add alex --adopt-port 8788   # name a board started with --port
+```
+
+`./appliedin start --user alex --fresh` empties that user's instance first. It
+refuses to empty the original unnamed board in `.local/`. `--port` keeps working
+for boards that have not been given to a user.
+
+What every instance still shares:
+
+- **The code and the shipped defaults.**
+- **One Chrome and one Claude subscription.** Every user's applications go
+  through the same browser, so employer sign-ins and cookies are common to all of
+  them, and they draw on the same usage limit. A crawl in one instance waits for
+  an application in another, but two instances may apply to the same employer at
+  the same moment; avoid that when they belong to different people.
+- **Fifteen users at most**, because each takes one of Redis's fifteen spare
+  databases.
+
+Edit the tracked files only when you mean to change what the repository ships.
+Setting up a search for yourself, or for someone else on your machine, belongs in
+the private copy, where `git add -A` cannot publish it.
+
+Your GitHub profile follows the same rule. The tailor reads your public
+repositories as context, and the `github:` line in the shipped preferences is the
+repository's default. Set your own privately in `.env`:
+
+```dotenv
+APPLIEDIN_GITHUB=https://github.com/your-handle
+```
+
+This one is read at startup, so restart the daemon after changing it.
+
 ### Set your preferences
 
-Use **Job preferences** in the dashboard or edit
-[`config/preferences.yaml`](config/preferences.yaml):
+Use **Job preferences** in the dashboard, or edit your private copy at
+`.local/config/preferences.yaml`:
 
 - target titles and seniority;
 - skills or domains that raise the match;
@@ -201,8 +324,8 @@ window has changed the file.
 
 ### Choose companies
 
-Edit [`config/watchlist.yaml`](config/watchlist.yaml) or add a company from the
-dashboard. AppliedIn resolves common ATS providers such as Greenhouse, Lever,
+Add a company from the dashboard, or edit your private copy at
+`.local/config/watchlist.yaml`. AppliedIn resolves common ATS providers such as Greenhouse, Lever,
 Ashby, and Workday, then falls back to a browser crawl for custom career sites.
 
 ![Company discovery picker showing a selected watchlist and the live agent activity feed](docs/screenshots/readme-discovery-light-v2.png)
@@ -248,7 +371,7 @@ them start from your job preferences.
 |---|---|---|---|
 | **Fresh** | New postings from the companies you watch | Your watchlist on Greenhouse, Lever, Ashby, Workday and custom career sites | See what is new at companies you already track |
 | **Career Ops search** | Company job boards across a large directory of employers | Greenhouse, Lever, Ashby, Workday, iCIMS | Find companies you don't track yet |
-| **Cosign network** | About 70,000 open roles indexed across company job boards | Cosign network; postings on Ashby, Greenhouse, Workday and others | Search broadly by title, city and salary in seconds |
+| **Cosign network** | Hundreds of thousands of open roles indexed across company job boards | Cosign network; postings on Ashby, Greenhouse, Workday and others | Search broadly by title, city and salary in seconds |
 
 ### Search in a Treg Jobs window
 
@@ -293,7 +416,7 @@ Select a role to **Score & tailor** or **Apply**.
 ### Add job boards and companies
 
 - **Track a company** (used by **Fresh** and scheduled discovery): add it from the
-  dashboard or in [`config/watchlist.yaml`](config/watchlist.yaml). Give the
+  dashboard or in your private `.local/config/watchlist.yaml`. Give the
   careers page and AppliedIn detects the job board:
 
   ```yaml
@@ -359,12 +482,6 @@ claude --chrome
 Inside Claude Code, run `/chrome` to inspect or reconnect the browser extension.
 The Chrome integration uses the browser's current login state. It requires the
 direct Claude subscription above.
-
-Keep this setting in `.env`:
-
-```dotenv
-APPLIEDIN_APPLY_ENGINE=chrome
-```
 
 Start in `gated` mode. Once you trust your preferences, resume output, saved
 answers, and browser behavior, the dashboard can switch to `auto`.
@@ -476,7 +593,7 @@ The most useful environment variables are:
 | `OPENAI_API_KEY` | required | scoring, tailoring, critique, and writing |
 | `APPLIEDIN_APPLY_MODE` | `gated` | `gated`, `auto`, or `assisted` |
 | `APPLIEDIN_AUTO_MIN_SCORE` | `8` | minimum score for automatic submission |
-| `APPLIEDIN_APPLY_ENGINE` | `chrome` | browser submission engine |
+| `APPLIEDIN_GITHUB` | shipped `github:` line | your GitHub profile, read by the tailor |
 | `APPLIEDIN_ORCHESTRATOR_MODEL` | `openai/gpt-5-mini` | fallback model for agent stages |
 | `APPLIEDIN_TAILOR_MODEL` | orchestrator model | optional tailor override |
 | `APPLIEDIN_CRITIC_MODEL` | orchestrator model | optional critic override |
@@ -494,6 +611,7 @@ AppliedIn has no hosted application backend in local mode. Runtime state is kept
 under `.local/`:
 
 ```text
+.local/config/        your private preferences and watchlist
 .local/facts.md       approved answers
 .local/profiles.yaml  application identities
 .local/secrets.json   saved portal credentials
@@ -559,7 +677,8 @@ reports a connected integration.
 
 - Start with one known public job URL using **Tailor a role**.
 - Select one company and inspect `./appliedin logs`.
-- Check the company's `careers_url` in `config/watchlist.yaml`.
+- Check the company's `careers_url` in your watchlist (`.local/config/watchlist.yaml`
+  if you have a private copy, otherwise `config/watchlist.yaml`).
 - Make sure your title and location filters are not too narrow.
 
 ## Project layout

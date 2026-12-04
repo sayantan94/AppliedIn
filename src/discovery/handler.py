@@ -243,7 +243,10 @@ def add_watchlist_company(name: str, careers_url: str = "") -> dict:
         return {"ok": False, "error": "Company name is required."}
     if careers_url and not careers_url.lower().startswith(("http://", "https://")):
         careers_url = "https://" + careers_url
-    path = Path(get_settings().config_dir) / "watchlist.yaml"
+    # The private copy, never the tracked file: see discovery/watchlist.py.
+    from .watchlist import writable_path
+
+    path = writable_path(Path(get_settings().config_dir) / "watchlist.yaml")
     existing = load_watchlist(path)
     if any(c.name.strip().lower() == name.lower() for c in existing):
         return {"ok": False, "error": f"{name} is already on the watchlist."}

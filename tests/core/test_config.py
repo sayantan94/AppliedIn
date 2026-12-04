@@ -11,7 +11,6 @@ from core.config import Settings
 def test_shipped_defaults():
     s = Settings()
     assert s.mode == "local"                    # runs on your machine, not a cloud
-    assert s.apply_engine == "chrome"           # the owner's own browser, not a bot-shaped one
     assert s.chrome_model == "claude-sonnet-5"  # the hands; orchestration stays on OpenAI
     assert s.apply_mode == "gated"              # never applies to anything unasked
     assert s.litellm_model == "openai/gpt-5-mini"
@@ -21,7 +20,12 @@ def test_no_headless_browser_setting_survives():
     """The headless engines are gone: an application goes out through the owner's
     real Chrome or not at all. A `browser_headless` knob would imply a driven
     browser is still an option, and it is not."""
-    assert not hasattr(Settings(), "browser_headless")
+    s = Settings()
+    assert not hasattr(s, "browser_headless")
+    # Nor an engine to choose, nor a model for a driver that no longer exists:
+    # a setting nothing reads is a lie in the interface.
+    assert not hasattr(s, "apply_engine")
+    assert not hasattr(s, "browser_model")
 
 
 def test_the_environment_overrides_a_default(monkeypatch):

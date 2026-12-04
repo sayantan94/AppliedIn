@@ -62,7 +62,6 @@ const state = {
   activity: {},       // pk -> {detail, at} — the live step, shown on active cards
   coQuery: "",        // search inside the company picker
   mode: "gated",
-  headless: false,
   workday: false,
   paused: false,
   autoMin: 8,
@@ -693,11 +692,6 @@ function renderMenuState() {
   const mode = $("#m-mode-state");
   mode.textContent = { auto: "auto ☾", assisted: "assisted ⎋", gated: "gated" }[state.mode] || "gated";
   mode.className = "menu-state mono " + (state.mode === "gated" ? "" : "on");
-  const hl = $("#m-headless-state");
-  if (hl) {
-    hl.textContent = state.headless ? "headless" : "visible";
-    hl.className = "menu-state mono " + (state.headless ? "warn" : "on");
-  }
   const wd = $("#m-workday-state");
   if (wd) {
     wd.textContent = state.workday ? "on" : "off";
@@ -933,7 +927,8 @@ function renderPreparation() {
 
 function renderTabs() {
   const finding = FIND_VIEWS.includes(state.tab);
-  document.title = state.tab === "treg" ? "Treg Jobs · AppliedIn" : DEMO ? "AppliedIn (sample data)" : "AppliedIn";
+  document.title = state.tab === "treg" ? "Treg Jobs · AppliedIn" : DEMO ? "AppliedIn (sample data)"
+    : state.user ? `AppliedIn · ${state.user}` : "AppliedIn";
   const searching = INDEX_VIEWS.includes(state.tab) || state.tab === "career-ops";
   if (finding) state.findView = state.tab;
   $("#find-jobs-views").hidden = !finding;
@@ -3548,8 +3543,15 @@ function demoEvents(apps) {
 function applyStats(s) {
   state.stats = s || {};
   if (s && s.apply_mode) state.mode = s.apply_mode;
-  if (s && typeof s.headless === "boolean") state.headless = s.headless;
   if (s && typeof s.workday_accounts === "boolean") state.workday = s.workday_accounts;
+  // Whose instance this is. Several can be open at once, one per person, and
+  // without the name two tabs look identical while holding different boards.
+  if (s && s.user && !DEMO) {
+    state.user = s.user;
+    const pill = $("#env-pill");
+    if (pill) { pill.textContent = s.user; pill.title = `This is ${s.user}'s instance`; }
+    if (document.title === "AppliedIn") document.title = `AppliedIn · ${s.user}`;
+  }
   if (s) state.paused = !!s.paused;
   if (s && s.auto_min_score != null) state.autoMin = s.auto_min_score;
   trackScanning();
@@ -4334,20 +4336,6 @@ async function togglePause() {
   }
   toast(state.paused ? "Automation paused — nothing will run on its own." : "Automation resumed.");
 }
-async function toggleHeadless() {
-  if (demoGuard()) return;
-  state.headless = !state.headless;
-  renderMenuState();
-  if (!took(await post("/actions/browser-mode", { headless: state.headless }))) {
-    state.headless = !state.headless;
-    renderMenuState();
-    return;
-  }
-  toast(state.headless
-    ? "Headless — applies run with NO visible Chrome. (A CAPTCHA/handoff shows on the board, not a window.)"
-    : "Visible — you'll see the Chrome windows while it applies.");
-}
-
 async function toggleWorkday() {
   if (demoGuard()) return;
   state.workday = !state.workday;
@@ -4360,6 +4348,265 @@ async function toggleWorkday() {
   toast(state.workday
     ? "Workday accounts on — new Workday employers get an account under the profile's email."
     : "Workday accounts off — a Workday login stops and asks you.");
+}
+// --- users: one isolated instance per person --------------------------------
+// Every person this runs for has their own instance (résumé, preferences,
+// companies, answers, logins, board). This menu lists them, adds one, starts
+// their instance and opens it. With nobody added, the dashboard is the default
+// instance and works exactly as it did before users existed.
+async function loadUsers() {
+  if (DEMO) return;
+  try {
+    const r = await fetch(api("/users"), { headers: auth.header() });
+    if (!r.ok) return;
+    state.users = await r.json();
+    renderUsers();
+  } catch { /* the menu still works without it */ }
+}
+function renderUsers() {
+  const d = state.users || { current: "", users: [], resume: {} };
+  // The header button names whose instance this is, or how many people exist.
+  const n = (d.users || []).length;
+  $("#btn-users-label").textContent = d.current || (n ? `Users · ${n}` : "Users");
+  $("#m-users-current").textContent = d.current
+    ? `Switch between boards. Each person's is separate.` : "You are on the default board, which has no name.";
+  $("#m-resume-state").textContent = d.resume && d.resume.own ? "own"
+    : d.resume && d.resume.present ? "shared" : "missing";
+  // Naming this board is only on offer while it has no name.
+  // Every board there is, the one in front of you marked, each of the others
+  // one press away. The unnamed default board is listed too, so there is
+  // always a way back to it.
+  const rows = (d.users || []).map((u) => ({ ...u, key: u.name, label: u.name }));
+  if (d.default) rows.unshift({ ...d.default, key: "default", label: "Default board" });
+  $("#m-users-list").innerHTML = rows.map((u) => `<li class="${u.current ? "user-here" : ""}">
+    <span class="wd-host">${esc(u.label)}${u.current ? ` <em class="user-here-tag">you are here</em>` : ""}</span>
+    ${u.current ? "" : `<span class="menu-field-row">
+      <span class="wd-meta mono">${u.running ? "running" : "not running"}</span>
+      ${u.running ? `<button type="button" class="btn btn-ghost" data-user-stop="${esc(u.key)}">Stop</button>` : ""}
+      <button type="button" class="btn btn-primary" data-user-open="${esc(u.key)}">Switch</button>
+    </span>`}
+  </li>`).join("");
+}
+function readTextFile(file) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result || ""));
+    fr.onerror = () => reject(fr.error);
+    fr.readAsText(file);
+  });
+}
+// ─── Add a person / replace the résumé: one guided window ─────────────────
+// Three steps (who, résumé, what they want), one question each. The résumé is
+// SHOWN before anything is kept: a PDF is converted by a model, and what gets
+// saved is only what the person looked at and accepted.
+const wiz = { mode: "add", step: 1, tex: "", url: "", busy: false };
+const SCORE_WORDS = { 1: "takes almost anything", 4: "loose", 6: "balanced",
+  7: "balanced, the usual choice", 8: "selective", 9: "very selective", 10: "near-perfect matches only" };
+function wizScoreLabel() {
+  const n = Number($("#uwiz-score").value);
+  const word = SCORE_WORDS[n] || (n < 4 ? "very loose" : n < 6 ? "loose" : "balanced");
+  $("#uwiz-score-label").textContent = `${n} of 10 · ${word}`;
+}
+function wizNote(text, bad) {
+  const el = $("#uwiz-note");
+  el.textContent = text || "";
+  el.classList.toggle("bad", !!bad);
+}
+function wizResumeView(view) {            // "drop" | "busy" | "preview"
+  $("#uwiz-drop").hidden = view !== "drop";
+  $("#uwiz-busy").hidden = view !== "busy";
+  $("#uwiz-preview").hidden = view !== "preview";
+  $("#uwiz-form").classList.toggle("wide", view === "preview" && wiz.step === 2);
+}
+function wizRender() {
+  const add = wiz.mode === "add";
+  const adopt = add && $("#uwiz-adopt").checked;
+  $("#uwiz-title").textContent = add ? "Add a person" : "Replace the résumé";
+  $("#uwiz-sub").textContent = add
+    ? "They get their own board, résumé, preferences and saved answers. Nothing is shared with anyone else."
+    : "Every application from this board is built from this résumé.";
+  $("#uwiz-steps").hidden = !add;
+  for (const li of $("#uwiz-steps").children) {
+    const n = Number(li.dataset.step);
+    li.classList.toggle("on", n === wiz.step);
+    li.classList.toggle("done", n < wiz.step);
+  }
+  for (const sec of document.querySelectorAll(".uwiz-step")) {
+    sec.hidden = Number(sec.dataset.step) !== wiz.step;
+  }
+  $("#uwiz-form").classList.toggle("wide", wiz.step === 2 && !!wiz.tex);
+  $("#uwiz-back").hidden = !add || wiz.step === 1;
+  const next = $("#uwiz-next");
+  next.disabled = wiz.busy || (!add && !wiz.tex);
+  next.textContent = !add ? "Save this résumé"
+    : wiz.step === 1 ? (adopt ? "Name this board" : "Next")
+    : wiz.step === 2 ? (wiz.tex ? "Looks right, next" : "Skip for now")
+    : "Create and open";
+}
+function openWizard(mode) {
+  if (demoGuard()) return;
+  $("#menu").hidden = true;
+  Object.assign(wiz, { mode, step: mode === "add" ? 1 : 2, tex: "", busy: false });
+  $("#uwiz-form").reset();
+  $("#uwiz-adopt-row").hidden = !!(state.users && state.users.current);
+  wizScoreLabel();
+  wizNote("");
+  wizResumeView("drop");
+  wizRender();
+  $("#uwiz").hidden = false;
+  (mode === "add" ? $("#uwiz-name") : $("#uwiz-drop")).focus();
+}
+function closeWizard() {
+  if (wiz.busy && !confirm("Still working. Close anyway?")) return;
+  $("#uwiz").hidden = true;
+  if (wiz.url) { URL.revokeObjectURL(wiz.url); wiz.url = ""; }
+  $("#uwiz-frame").removeAttribute("src");
+  wiz.tex = "";
+  wiz.busy = false;
+}
+function readFileB64(file) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result || "").split(",")[1] || "");
+    fr.onerror = () => reject(fr.error);
+    fr.readAsDataURL(file);
+  });
+}
+async function wizTakeFile(file) {
+  if (!file || wiz.busy) return;
+  const name = file.name.toLowerCase();
+  const pdf = name.endsWith(".pdf") || file.type === "application/pdf";
+  if (!pdf && !name.endsWith(".tex")) {
+    wizNote("That needs to be a PDF or a .tex file.", true);
+    return;
+  }
+  wiz.busy = true;
+  wiz.tex = "";
+  wizNote("");
+  $("#uwiz-busy-text").textContent = pdf
+    ? "Reading the résumé. This takes a couple of minutes…" : "Checking the résumé…";
+  wizResumeView("busy");
+  wizRender();
+  let r;
+  try {
+    r = await post("/resume/draft", pdf ? { pdf_b64: await readFileB64(file) }
+                                        : { tex: await readTextFile(file) });
+  } catch { r = { ok: false, error: "Could not read that file." }; }
+  wiz.busy = false;
+  if ($("#uwiz").hidden) return;                 // closed while it was working
+  if (!r || r.ok === false) {
+    wizResumeView("drop");
+    wizNote((r && r.error) || "That résumé could not be read.", true);
+    wizRender();
+    return;
+  }
+  wiz.tex = r.tex;
+  if (wiz.url) URL.revokeObjectURL(wiz.url);
+  const bytes = Uint8Array.from(atob(r.pdf_b64), (c) => c.charCodeAt(0));
+  wiz.url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+  $("#uwiz-frame").src = `${wiz.url}#toolbar=0&view=FitH`;
+  $("#uwiz-warn").hidden = !r.converted;
+  wizResumeView("preview");
+  wizRender();
+}
+const wizList = (id) => $(id).value.split(",").map((x) => x.trim()).filter(Boolean);
+async function wizSubmit(e) {
+  e.preventDefault();
+  if (wiz.busy) return;
+  wizNote("");
+  if (wiz.mode === "resume") {
+    if (!wiz.tex) return;
+    wiz.busy = true; wizRender(); wizNote("Saving…");
+    const r = await post("/resume", { tex: wiz.tex });
+    wiz.busy = false; wizRender();
+    if (!r || r.ok === false) { wizNote((r && r.error) || "Could not save it.", true); return; }
+    closeWizard();
+    toast("Résumé replaced. Résumés already tailored are redone before they go out.");
+    loadUsers();
+    return;
+  }
+  const name = $("#uwiz-name").value.trim();
+  const adopt = $("#uwiz-adopt").checked;
+  if (wiz.step === 1) {
+    if (!name) { wizNote("Give them a name first.", true); $("#uwiz-name").focus(); return; }
+    const gh = $("#uwiz-github").value.trim();
+    if (gh && !/^https:\/\/github\.com\/[A-Za-z0-9-]+\/?$/.test(gh)) {
+      wizNote("The GitHub link should look like https://github.com/their-handle.", true);
+      $("#uwiz-github").focus();
+      return;
+    }
+    if (!adopt) { wiz.step = 2; wizRender(); $("#uwiz-drop").focus(); return; }
+  } else if (wiz.step === 2) {
+    wiz.step = 3; wizRender(); $("#uwiz-titles").focus(); return;
+  }
+  const body = { name, github: $("#uwiz-github").value.trim() };
+  if (adopt) body.adopt_current = true;
+  else {
+    const titles = wizList("#uwiz-titles");
+    if (!titles.length) {
+      wizNote("Add at least one job title, so the search knows what to look for.", true);
+      $("#uwiz-titles").focus();
+      return;
+    }
+    if (wiz.tex) body.resume_tex = wiz.tex;
+    body.preferences = {
+      titles, locations: wizList("#uwiz-locations"), remote_only: $("#uwiz-remote").checked,
+      min_match_score: Number($("#uwiz-score").value), notes: $("#uwiz-notes").value.trim(),
+      max_new_per_run: 15,
+    };
+  }
+  // Opened now, inside the click: a tab opened after the wait is blocked as a pop-up.
+  const tab = adopt ? null : window.open("about:blank", `appliedin-${name}`);
+  wiz.busy = true; wizRender(); wizNote(adopt ? "Naming this board…" : "Creating…");
+  const made = await post("/users", body);
+  if (!made || made.ok === false) {
+    wiz.busy = false; wizRender();
+    if (tab) tab.close();
+    wizNote((made && made.error) || "Could not create them.", true);
+    return;
+  }
+  if (adopt) {
+    wiz.busy = false;
+    closeWizard();
+    toast(`This board now belongs to ${made.user}.`);
+    await loadUsers();
+    pollStats();
+    return;
+  }
+  wizNote(`Starting ${made.user}'s board. The first start can take a few minutes…`);
+  const up = await post(`/users/${encodeURIComponent(made.user)}/start`);
+  wiz.busy = false;
+  closeWizard();
+  await loadUsers();
+  if (!up || up.ok === false) {
+    if (tab) tab.close();
+    toast(`${made.user} was added, but their board did not start: ${(up && up.error) || "unknown error"}`);
+    return;
+  }
+  if (tab) tab.location = up.dashboard;
+  toast(body.resume_tex
+    ? `${made.user} is set up. Their board is open in a new tab.`
+    : `${made.user} is set up, without a résumé yet. Add one from their board before preparing applications.`);
+}
+// Switching is this tab going to the other board, started first if it is not
+// running. Each board is its own page, so nothing here follows you across.
+async function openUser(name, btn) {
+  if (demoGuard()) return;
+  const who = name === "default" ? "the default board" : `${name}'s board`;
+  btn.disabled = true;
+  btn.textContent = "Starting…";
+  toast(`Switching to ${who}. If it has to start, this can take a few minutes.`);
+  const r = await post(`/users/${encodeURIComponent(name)}/start`);
+  btn.disabled = false;
+  btn.textContent = "Switch";
+  if (!took(r)) return;
+  window.location.href = r.dashboard;
+}
+async function stopUser(name) {
+  if (demoGuard()) return;
+  if (!confirm(`Stop ${name === "default" ? "the default board" : `${name}'s board`}? Anything it is applying to right now is cut off.`)) return;
+  if (took(await post(`/users/${encodeURIComponent(name)}/stop`))) toast("Stopped.");
+  loadUsers();
 }
 async function loadWorkday() {
   try {
@@ -6700,12 +6947,68 @@ function wire() {
 
   // settings menu
   const menu = $("#menu"), menuBtn = $("#menu-btn");
+  // The menu hangs under whichever button opened it: the settings button on
+  // the right, or the user buttons on the left.
+  const anchorMenu = (btn) => {
+    menu.classList.toggle("menu-at-user", !!btn);
+    if (!btn) { menu.style.left = menu.style.top = ""; return; }
+    const r = btn.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, r.left)}px`;
+    menu.style.top = `${r.bottom + 8}px`;
+  };
   const closeMenu = () => { menu.hidden = true; menuBtn.setAttribute("aria-expanded", "false"); };
   menuBtn.addEventListener("click", (e) => {
     e.stopPropagation();
+    anchorMenu(null);
     menu.hidden = !menu.hidden;
     menuBtn.setAttribute("aria-expanded", String(!menu.hidden));
-    if (!menu.hidden) loadWorkday();
+    if (!menu.hidden) { loadWorkday(); loadUsers(); }
+  });
+  // The header buttons open the same menu, at the Users section.
+  const openUsers = () => {
+    anchorMenu($("#btn-users"));
+    menu.hidden = false;
+    menuBtn.setAttribute("aria-expanded", "true");
+    loadWorkday();
+    loadUsers();
+    menu.scrollTop = 0;
+  };
+  $("#btn-users").addEventListener("click", (e) => { e.stopPropagation(); openUsers(); });
+  $("#btn-add-user").addEventListener("click", (e) => { e.stopPropagation(); openWizard("add"); });
+  $("#m-user-add").addEventListener("click", (e) => { e.stopPropagation(); openWizard("add"); });
+  $("#m-resume-replace").addEventListener("click", (e) => { e.stopPropagation(); openWizard("resume"); });
+  // The guided window.
+  $("#uwiz-form").addEventListener("submit", wizSubmit);
+  $("#uwiz-close").addEventListener("click", closeWizard);
+  $("#uwiz").addEventListener("mousedown", (e) => { if (e.target.id === "uwiz") closeWizard(); });
+  $("#uwiz").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); closeWizard(); } });
+  $("#uwiz-back").addEventListener("click", () => { if (!wiz.busy) { wiz.step -= 1; wizNote(""); wizRender(); } });
+  $("#uwiz-adopt").addEventListener("change", wizRender);
+  $("#uwiz-score").addEventListener("input", wizScoreLabel);
+  const drop = $("#uwiz-drop"), pick = $("#uwiz-file");
+  drop.addEventListener("click", () => pick.click());
+  drop.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick.click(); }
+  });
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (e) => {
+    e.preventDefault();
+    drop.classList.remove("over");
+    wizTakeFile(e.dataTransfer.files[0]);
+  });
+  pick.addEventListener("change", (e) => {
+    wizTakeFile(e.target.files[0]);
+    e.target.value = "";      // so choosing the same file again still fires
+  });
+  $("#uwiz-refile").addEventListener("click", () => {
+    wiz.tex = ""; wizResumeView("drop"); wizRender(); pick.click();
+  });
+  $("#m-users-list").addEventListener("click", (e) => {
+    const open = e.target.closest("[data-user-open]");
+    const halt = e.target.closest("[data-user-stop]");
+    if (open) openUser(open.dataset.userOpen, open);
+    else if (halt) stopUser(halt.dataset.userStop);
   });
   document.addEventListener("click", (e) => {
     if (!menu.hidden && !e.target.closest(".menu-wrap")) closeMenu();
@@ -6713,7 +7016,6 @@ function wire() {
   });
   $("#m-pause").addEventListener("click", () => { togglePause(); closeMenu(); });
   $("#m-mode").addEventListener("click", () => { toggleMode(); closeMenu(); });
-  $("#m-headless").addEventListener("click", () => { toggleHeadless(); closeMenu(); });
   $("#m-workday").addEventListener("click", () => { toggleWorkday(); });
   $("#m-workday-pw-form").addEventListener("submit", saveWorkdayPassword);
   $("#m-workday-pw-show").addEventListener("click", toggleWorkdayPwShown);
@@ -6754,6 +7056,7 @@ async function boot() {
   const savedScan = Number(localStorage.getItem("appliedin.scanw"));
   if (SCAN_WINDOWS.some(([h]) => h === savedScan)) state.scanHours = savedScan;
   wire();
+  loadUsers();           // so the header names whose instance this is, before any click
   renderScanWindow();   // the chips are static HTML; sync them to the restore
   const env = DEMO ? "demo" : (CONFIG.env || "local");
   $("#env-pill").textContent = env;

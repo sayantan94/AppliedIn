@@ -133,9 +133,62 @@ _YIELD_POLL_S = 5
 _YIELD_MAX_S = 1800     # give up waiting after 30 minutes and run anyway
 
 
+# The same browser is shared by every INSTANCE on the machine, and `_LIVE` only
+# knows this process. A second instance's crawl could not see the first one's
+# application, so it opened tabs and typed into a search box in the Chrome where
+# a form was being filled — the exact collision the yield above exists to stop.
+# Each session therefore also leaves a marker file where every instance can see
+# it: `<pid>.<kind>`, named for the session's own process so a marker whose
+# process is gone can be recognised and cleared instead of blocking forever.
+_LIVE_DIR = Path(tempfile.gettempdir()) / "appliedin-live"
+
+
+def _mark(pid: int, kind: str) -> None:
+    try:
+        _LIVE_DIR.mkdir(parents=True, exist_ok=True)
+        (_LIVE_DIR / f"{pid}.{kind}").touch()
+    except OSError:
+        log.debug("could not write the session marker", exc_info=True)
+
+
+def _unmark(pid: int) -> None:
+    try:
+        for f in _LIVE_DIR.glob(f"{pid}.*"):
+            f.unlink(missing_ok=True)
+    except OSError:
+        log.debug("could not remove the session marker", exc_info=True)
+
+
+def _other_instances(kind: str) -> int:
+    """Sessions of `kind` that OTHER processes on this machine are running."""
+    import os
+
+    n = 0
+    try:
+        markers = list(_LIVE_DIR.glob(f"*.{kind}"))
+    except OSError:
+        return 0
+    for f in markers:
+        try:
+            pid = int(f.name.split(".", 1)[0])
+        except ValueError:
+            continue
+        if pid in _LIVE:
+            continue                    # ours: already counted
+        try:
+            os.kill(pid, 0)             # signal 0: only asks whether it exists
+        except ProcessLookupError:
+            f.unlink(missing_ok=True)   # its session died without tidying up
+            continue
+        except OSError:
+            pass                        # exists, just not ours to signal
+        n += 1
+    return n
+
+
 def applies_running() -> int:
-    """How many applications are being filled right now."""
-    return sum(1 for k in _LIVE.values() if k == "apply")
+    """How many applications are being filled right now, in ANY instance."""
+    return sum(1 for k in _LIVE.values() if k == "apply") + _other_instances("apply")
 
 
 # The openings of every reason _envelope_reason can produce. These describe the
@@ -317,6 +370,7 @@ def kill_live_sessions(kind: str = "") -> int:
         except OSError:
             log.warning("could not stop chrome session %s", pid, exc_info=True)
         _LIVE.pop(pid, None)
+        _unmark(pid)
     if killed:
         log.info("stopped %d browser session(s)", killed)
     return killed
@@ -325,8 +379,12 @@ def kill_live_sessions(kind: str = "") -> int:
 def available() -> tuple[bool, str]:
     """Whether Chrome control can run, and why not when it cannot."""
     if not shutil.which("claude"):
+        # There is no other path to offer: the scripted engines were deleted, so
+        # "stay on the scripted path" sent the owner looking for a setting that
+        # no longer exists.
         return False, ("Claude Code is not installed — browser control runs through "
-                       "it. Install it, or stay on the scripted path.")
+                       "it, and it is the only way an application is filled. Install "
+                       "it and sign in with a Claude subscription.")
     return True, ""
 
 
@@ -484,6 +542,7 @@ async def _run_task_impl(task: str, *, report_key: str, model: str = "",
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     _LIVE[proc.pid] = kind or "other"
+    _mark(proc.pid, kind or "other")
     async def watch_stop():
         from discovery.progress import cancelled
         while True:
@@ -505,6 +564,7 @@ async def _run_task_impl(task: str, *, report_key: str, model: str = "",
         if watcher:
             watcher.cancel()
         _LIVE.pop(proc.pid, None)
+        _unmark(proc.pid)
     if kind == "crawl":
         from discovery.progress import cancelled
         if cancelled():
@@ -1164,10 +1224,15 @@ honest:
    over creating an account, but ONLY when the Google account it is already signed
    in as matches the email this application is going out under, shown in the
    answers above. Check the account it names before clicking through.
-   If it names a different account, or offers an account chooser, or asks for a
-   password: STOP and report it. Do not switch accounts, do not sign in, do not
-   create one. An application sent from the wrong address reaches the wrong inbox
-   and cannot be recalled, and a password is never yours to type.
+   If it names a different account, or offers an account chooser, or Google asks
+   for a password: STOP and report it. Do not switch Google accounts, do not sign
+   in to Google, do not create a Google account. An application sent from the
+   wrong address reaches the wrong inbox and cannot be recalled, and the owner's
+   Google password is never yours to type.
+   This is about Google only. A login for the employer's OWN portal that appears
+   in the answers above ("Login email/username", "Login password") or in a
+   WORKDAY ACCOUNT section was put there by the owner to be used: sign in with it
+   exactly as given.
 
 NEVER DECIDE AN APPLICATION IS POINTLESS BEFORE TRYING IT
 A limit you met somewhere else is not evidence about this employer. Caps are set
@@ -1236,9 +1301,9 @@ def _verify(report: dict) -> tuple[bool, str]:
     return True, ""
 
 
-async def apply_chrome(url: str, company: str, facts: dict, model: str, *, pk: str = "",
-                       jd_text: str = "", resume_tex: str = "", github: str = "",
-                       resume_path: str = "", account: dict | None = None) -> dict:
+async def apply_chrome(url: str, company: str, facts: dict, *, pk: str = "",
+                       resume_tex: str = "", resume_path: str = "",
+                       account: dict | None = None) -> dict:
     """Fill and submit `url` in the owner's Chrome. Same shape as every engine.
     `account` is a Workday login this run may create; None means it may not."""
     from core.config import get_settings
@@ -1290,11 +1355,11 @@ async def apply_chrome(url: str, company: str, facts: dict, model: str, *, pk: s
     report, problem = await run_task(
         _task(url, company, facts, resume_path, _site_rules(url, company),
               _resume_skills(resume_tex), _resume_history(resume_tex),
-              # Only for the sites that actually ask. Handing every run a "wait
-              # for a code" procedure invites it to be used where no code exists,
-              # and a session that decides to wait for something nobody will send
-              # burns the whole timeout doing nothing.
               # Always offered; the site's own rules decide whether it is used.
+              # A "wait for a code" procedure invites use where no code exists,
+              # and a session waiting for something nobody will send burns the
+              # whole timeout, so the block itself says to use it only where
+              # this site's rules call for it.
               wait_url=verify_url(pk, company) if pk else "",
               account_block=_account_block(account)),
         report_key="outcome",

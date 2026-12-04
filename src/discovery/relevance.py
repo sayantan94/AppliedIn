@@ -5,11 +5,12 @@ One LLM call per company over the posting titles: given the candidate's target
 role and soft preferences (preferences.yaml), it returns the postings worth
 sending down the pipeline, understanding role VARIANTS (a "Software Engineer"
 target also fits SDE, Backend/Platform/ML/AI Engineer, …). The deeper stage-2
-score still runs per job later. Mode-aware model via LiteLLM (Anthropic local /
-Bedrock cloud).
+score still runs per job later. The model is APPLIEDIN_RELEVANCE_MODEL, else the
+orchestrator default.
 
-Fail-open: if the screen errors or returns garbage, every posting passes through
-rather than silently dropping them all — stage-2 is the backstop.
+Never fail-open: if the screen errors or returns garbage, the postings fall back
+to the deterministic keyword gate (filters.stage1_match). Passing a whole feed
+through once flooded the board with 600+ unrelated postings during an outage.
 """
 
 from __future__ import annotations

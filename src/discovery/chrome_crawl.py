@@ -89,8 +89,14 @@ def _brief(prefs: object) -> str:
                      "location you cannot determine rather than dropping it: a wrong guess "
                      "is easy to discard, a missing role is invisible.")
     if notes := str(getattr(prefs, "notes", "") or "").strip():
+        # In full. This was `notes[:600]` while the owner's notes ran to 644
+        # characters: the cut fell inside the last sentence and removed "…is
+        # ACCEPTABLE and must not be rejected", so the crawl was told to reject
+        # on location and never told the exception. The screen and the scorer
+        # both get the whole text; a hard constraint is not the place to save
+        # forty characters.
         parts.append(f"HARD CONSTRAINTS FROM THE OWNER — these override everything "
-                     f"above:\n  {notes[:600]}")
+                     f"above:\n  {notes}")
     return "\n\n".join(parts)
 
 

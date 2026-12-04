@@ -10,6 +10,7 @@ DynamoDB — same contract, different host.
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import UTC
 from pathlib import Path
@@ -545,11 +546,14 @@ def create_app() -> FastAPI:
         import os
         import shutil
         checks = []
-        resume = Path(settings.config_dir).parent / "resume" / "base.tex"
+        from core.config import base_resume_path
+
+        resume = base_resume_path()
         has_resume = resume.is_file() and bool(resume.read_text().strip())
         checks.append({"name": "Résumé", "state": "ready" if has_resume else "action",
                        "detail": "Base résumé available." if has_resume else
-                       "Add your résumé at resume/base.tex before preparing jobs."})
+                       "Upload your résumé (Settings → Replace résumé) before "
+                       "preparing jobs."})
         has_key = bool(os.environ.get("OPENAI_API_KEY") or getattr(settings, "openai_api_key", ""))
         checks.append({"name": "Model access", "state": "ready" if has_key else "action",
                        "detail": "API key configured; validity is checked on use." if has_key else
@@ -589,7 +593,7 @@ def create_app() -> FastAPI:
                 "llm_error": flags.llm_error(),
                 "queue_age_seconds": None, "paused": flags.paused(),
                 "apply_mode": flags.apply_mode(),
-                "headless": flags.browser_headless(),
+                "user": _current_user(),
                 "workday_accounts": _workday.enabled(),
                 "auto_min_score": settings.auto_min_score,
                 "counts_by_status": counts,
@@ -685,6 +689,7 @@ def create_app() -> FastAPI:
             _SAFE_OPTION_RX,
             _SANCTIONS_RX,
             _safe_sanctions_answer,
+            guard_value,
         )
         from tools.narrative import draft_answer
 
@@ -747,6 +752,15 @@ def create_app() -> FastAPI:
                     # something it cannot enter.
                     missing.append(label)
                     continue
+            # The same two refusals the Chrome engine makes before it hands the
+            # answers over. This path only ever applied the sanctions guard, so
+            # a banked "Yes, I have a disability" or a "{{DRAFT_ESSAY_ANSWER}}"
+            # was offered to the extension as a value to type. Left as missing,
+            # the field is the owner's to answer by hand, which is the point.
+            value, _refused = guard_value(label, value)
+            if value is None:
+                missing.append(label)
+                continue
             values[label] = value
         return {"ok": True, "values": values, "essays": essays, "missing": missing,
                 "unanswered": [str(f.get("label")) for f in fields
@@ -1182,7 +1196,9 @@ def create_app() -> FastAPI:
         """The job-matching preferences the discovery screen and scorer read."""
         import yaml
 
-        path = Path(settings.config_dir) / "preferences.yaml"
+        from discovery.watchlist import effective_path
+
+        path = effective_path(Path(settings.config_dir) / "preferences.yaml")
         data = yaml.safe_load(path.read_text()) if path.exists() else {}
         return data or {}
 
@@ -1199,7 +1215,10 @@ def create_app() -> FastAPI:
             prefs = Preferences(**(body or {}))
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "error": f"invalid preferences: {exc}"}
-        path = Path(settings.config_dir) / "preferences.yaml"
+        # The private copy, never the tracked file: see discovery/watchlist.py.
+        from discovery.watchlist import writable_path
+
+        path = writable_path(Path(settings.config_dir) / "preferences.yaml")
         try:
             text = _render_preferences_yaml(prefs)
             # Read it back before it replaces the real file. Every stage loads
@@ -2683,14 +2702,168 @@ def create_app() -> FastAPI:
         flags.set_flag("apply_mode", mode)
         return {"ok": True, "apply_mode": mode}
 
-    @app.post("/actions/browser-mode")
-    def set_browser_mode(body: dict):
-        """Toggle the apply browser between visible windows and HEADLESS (no GUI).
-        Headless is faster/less intrusive, but a CAPTCHA or human handoff can't
-        open a window — it surfaces on the board with a screenshot instead."""
-        from core import flags
-        flags.set_flag("headless", "yes" if (body or {}).get("headless") else "no")
-        return {"ok": True, "headless": flags.browser_headless()}
+    # --- users: one isolated instance per person ---------------------------
+    # Every instance serves these, so whichever dashboard is open can add a
+    # person, start their instance and jump to it. Running with no user at all
+    # stays valid: `current` is then empty and this board is simply unnamed.
+
+    def _current_user() -> str:
+        from core import users as _users
+
+        # By port as well as by name, so a board adopted while it is running
+        # shows its new name without a restart.
+        port = int(os.environ.get("APPLIEDIN_WEB_PORT") or _users.DEFAULT_PORT)
+        return settings.user or getattr(_users.by_port(port), "name", "")
+
+    @app.get("/users")
+    def list_users():
+        from core import users as _users
+        from core.config import base_resume_path
+
+        current = _current_user()
+        own = Path(settings.local_dir) / "resume" / "base.tex"
+        return {"current": current,
+                "resume": {"own": own.is_file(), "present": base_resume_path().is_file()},
+                # The original, unnamed board, so there is a way back to it
+                # from a user's board. Offered only when nobody has adopted it.
+                "default": (None if _users.by_port(_users.DEFAULT_PORT) else {
+                    "current": not current,
+                    "running": not current or _users.is_running(
+                        _users.legacy(_users.DEFAULT_PORT)),
+                    "dashboard": f"http://127.0.0.1:{_users.DEFAULT_PORT}"}),
+                "users": [{"name": u.name, "current": u.name == current,
+                           "running": u.name == current or _users.is_running(u),
+                           "dashboard": f"http://127.0.0.1:{u.port}",
+                           "own_resume": _users.has_own_resume(u)}
+                          for u in _users.all_users()]}
+
+    @app.post("/users")
+    def create_user(body: dict):
+        """Add a person. With `adopt_current`, this running board becomes theirs
+        as it stands; otherwise they get a new, empty instance of their own."""
+        from core import users as _users
+
+        body = body or {}
+        # What they are looking for, checked before the user exists so a bad
+        # value does not leave a half-made user behind.
+        prefs = None
+        if body.get("preferences"):
+            from discovery.watchlist import Preferences
+
+            try:
+                prefs = Preferences(**{k: v for k, v in dict(body["preferences"]).items()
+                                       if k != "github"})
+            except Exception as exc:  # noqa: BLE001
+                return {"ok": False, "error": f"invalid preferences: {exc}"}
+        try:
+            if body.get("adopt_current"):
+                if _current_user():
+                    return {"ok": False, "error": "This board already belongs to "
+                                                  f"{_current_user()}."}
+                port = int(os.environ.get("APPLIEDIN_WEB_PORT") or _users.DEFAULT_PORT)
+                mine = _users.legacy(port)
+                same_dir = Path(mine.local_dir).resolve() == Path(settings.local_dir).resolve()
+                if not same_dir or mine.redis_url != settings.redis_url:
+                    return {"ok": False, "error":
+                            "This board was started with a directory and database "
+                            "that do not belong to its port, so it cannot be named "
+                            "from here. Nothing was changed."}
+                who = _users.create(str(body.get("name") or ""), adopt_port=port,
+                                    github=str(body.get("github") or ""))
+            else:
+                who = _users.create(str(body.get("name") or ""),
+                                    resume_tex=str(body.get("resume_tex") or ""),
+                                    github=str(body.get("github") or ""))
+        except _users.UserError as exc:
+            return {"ok": False, "error": str(exc)}
+        if prefs is not None:
+            # Their own copy, in their own directory. Without it a new user
+            # would search with the shipped defaults, which are somebody else's.
+            own = Path(who.local_dir) / "config" / "preferences.yaml"
+            own.parent.mkdir(parents=True, exist_ok=True)
+            own.write_text(_render_preferences_yaml(prefs))
+        return {"ok": True, "user": who.name, "dashboard": f"http://127.0.0.1:{who.port}"}
+
+    @app.post("/resume/draft")
+    def draft_resume(body: dict):
+        """A résumé to LOOK AT before it is kept: a PDF converted to LaTeX, or
+        LaTeX as given, compiled either way. Nothing is saved. The dashboard
+        shows the rendered page and saves only what the person confirms."""
+        import base64
+
+        from core import users as _users
+        from tools import resume_import
+        from tools.render import render_pdf
+
+        body = body or {}
+        converted = bool(body.get("pdf_b64"))
+        try:
+            if converted:
+                try:
+                    raw = base64.b64decode(str(body["pdf_b64"]), validate=True)
+                except ValueError:
+                    return {"ok": False, "error": "That file could not be read."}
+                tex = resume_import.from_pdf(raw)
+            else:
+                tex = str(body.get("tex") or "")
+            _users.check_resume(tex)
+            pdf = render_pdf(tex)
+        except (_users.UserError, resume_import.ImportError_) as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "tex": tex, "converted": converted,
+                "pdf_b64": base64.b64encode(pdf).decode()}
+
+    @app.post("/users/{name}/start")
+    def start_user(name: str):
+        from core import users as _users
+
+        who = _users.resolve(name)
+        if who is None:
+            return {"ok": False, "error": f"There is no user called {name!r}."}
+        dashboard = f"http://127.0.0.1:{who.port}"
+        if who.name == _current_user() or _users.is_running(who):
+            return {"ok": True, "user": who.name, "dashboard": dashboard, "already": True}
+        try:
+            out = _users.start(who)
+        except _users.UserError as exc:
+            return {"ok": False, "error": str(exc)}
+        if out.get("status") not in ("started", "already running"):
+            return {"ok": False, "error": out.get("error") or f"It reported {out.get('status')!r}."}
+        return {"ok": True, "user": who.name, "dashboard": dashboard}
+
+    @app.post("/users/{name}/stop")
+    def stop_user(name: str):
+        from core import users as _users
+
+        who = _users.resolve(name)
+        if who is None:
+            return {"ok": False, "error": f"There is no user called {name!r}."}
+        if who.name == _current_user():
+            # Stopping the instance that is serving this page would cut off the
+            # reply, and leave whatever it was applying to half done.
+            return {"ok": False, "error": "This is the instance you are looking at. "
+                                          "Stop it from its own terminal."}
+        try:
+            _users.stop(who)
+        except _users.UserError as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "user": who.name}
+
+    @app.post("/resume")
+    def set_resume(body: dict):
+        """Replace THIS instance's résumé. Written to its own directory, never to
+        the shared `resume/base.tex`, so one person's upload cannot become
+        another's. It must compile, or nothing is saved."""
+        from core import users as _users
+
+        try:
+            path = _users.write_resume(settings.local_dir, str((body or {}).get("tex") or ""))
+        except _users.UserError as exc:
+            return {"ok": False, "error": str(exc)}
+        from core.events import emit
+        emit("running", agent="workflow", pk="meta#prefs",
+             detail="Base résumé replaced — tailored résumés re-tailor before they go out.")
+        return {"ok": True, "path": str(path)}
 
     @app.get("/workday-accounts")
     def get_workday_accounts():

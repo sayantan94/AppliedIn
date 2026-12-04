@@ -8,11 +8,13 @@ Sequential pipeline, each stage the pattern that fits it:
                        seed résumé via the `resume-tailoring` SKILL and saves a
                        TYPED résumé (save_tailored_resume — validated, no regex);
                        the critic refines until it calls exit_loop.
-    3. applier         Agent that delegates to the browser apply (apply_to_job) —
-                       a real browser agent that fills & submits from
-                       human-approved answers only; HUMAN-IN-THE-LOOP workflow when required
+    3. applier         Raises the human approval gate and nothing else. It holds
+                       no submitting tool: approval resumes through
+                       run.resume_job -> the apply queue -> run._apply_direct,
+                       which is code.
 
-Model follows the mode (Anthropic local / Bedrock cloud) via core.config.
+Every stage runs openai/gpt-5-mini unless its own APPLIEDIN_*_MODEL says
+otherwise (core.config.agent_model).
 """
 
 from __future__ import annotations
@@ -179,114 +181,6 @@ def exit_loop(tool_context: ToolContext) -> dict:
     return {"status": "satisfied"}
 
 
-async def apply_to_job(tool_context: ToolContext) -> dict:
-    """Drive a browser to fill and submit THIS job's application,
-    using human-approved answers, the saved login, the TAILORED résumé (uploaded),
-    and a writer model for open-ended questions. Returns status 'applied' (with a
-    confirmation) or 'gate' (with the missing question)."""
-    import base64
-
-    from core.config import get_settings
-    from core.events import emit
-    from core.models import Status
-    from core.stores import make_stores
-    from tools.browser_apply import apply
-    from tools.credentials import get_login
-
-    st = tool_context.state
-    pk = st.get("pk", "")
-    company = st.get("company", "")
-    stores = make_stores()
-    facts = stores.answer_bank.all_facts(company)
-    # Last call on which address this goes out under. A job tailored before this
-    # company started rotating still carries the old one, and this is the last
-    # moment to fix it — the résumé is re-rendered from its saved .tex, so the
-    # PDF and the form still agree.
-    from core import rotation as _rotation
-
-    # Deliberately NOT wrapped. If this company rotates and no address can be
-    # assigned, the application must not go out at all — falling back to the base
-    # address is the one outcome rotation exists to prevent, and it cannot be
-    # undone. The failure is loud and nothing is submitted.
-    _rotation.ensure(pk, company, stores)
-    # Same override as the direct-apply path: the chosen profile's contact details
-    # win, so the form and the attached résumé always agree.
-    from core import profiles as _profiles
-    _prof = _profiles.resolve_for(stores.tracking.get(pk) or {})
-    if _prof:
-        facts = _prof.override(facts)
-    facts = _profiles.expand_all(facts)   # "{date:+6w}" -> a real date
-    creds = get_login(company, stores.secrets)
-    if creds:  # let the browser agent sign in with the saved login
-        facts["Login email/username"] = creds.get("username", "")
-        facts["Login password"] = creds.get("password", "")
-
-    row = stores.tracking.get(pk) or {}
-    # DUPLICATE GUARD — never resubmit a job already applied (by the pipeline or
-    # by the owner's own hand), and never overwrite its applied status.
-    if row.get("status") in ("applied", "applied_manual"):
-        detail = (f"Refused: this job is already '{row.get('status')}' — not "
-                  "submitting a duplicate application.")
-        emit("response", pk=pk, agent="applier", detail=f"🛑 {detail}",
-             url=st.get("jd_url", ""))
-        log.warning("duplicate apply refused for pk=%s (status=%s)", pk, row.get("status"))
-        return {"status": "failed", "reason": "duplicate_application", "detail": detail}
-    # WIP: flag the board that the browser is actively submitting this one.
-    stores.tracking.set_status(pk, Status.SUBMITTING)
-    emit("running", pk=pk, agent="applier", detail="submitting application…",
-         url=st.get("jd_url", ""))
-
-    result = await apply(
-        st.get("jd_url", ""), company, facts, get_settings().browser_model,
-        pk=pk, jd_text=st.get("jd_text", ""),
-        resume_tex=_load_resume_tex(stores, row),      # tailored résumé for the writer
-        github=st.get("github_context", ""),
-        resume_path=_resume_pdf_path(row),             # tailored PDF to upload
-    )
-
-    # Persist the final screenshot so the dashboard can show what the agent saw.
-    # Keep the base64 OUT of the value returned to the LLM (it's huge).
-    shot = result.pop("screenshot_b64", None)
-    if shot and pk:
-        try:
-            key = stores.artifacts.put("screenshots", f"{pk}.png",
-                                       base64.b64decode(shot), "image/png")
-            st["screenshot_s3_key"] = key
-            cur = stores.tracking.get(pk) or {}
-            stores.tracking.set_status(pk, cur.get("status", "submitting"), screenshot_s3_key=key)
-        except Exception as exc:  # a screenshot is nice-to-have, never fatal
-            log.warning("could not save screenshot for %s: %s", pk, exc)
-    fields = result.pop("fields", None)
-    if fields and pk:  # the form's real field map (incl. checkboxes) — for the drawer
-        cur = stores.tracking.get(pk) or {}
-        stores.tracking.set_status(pk, cur.get("status", "submitting"), fields=fields)
-    for q, a in (result.pop("drafted", None) or {}).items():
-        # Bank writer drafts (company scope) so re-runs never redraft from scratch.
-        from core.models import AnswerScope
-        stores.answer_bank.put(q, a, AnswerScope.COMPANY, company=company, source="writer")
-    return result
-
-
-def _load_resume_tex(stores, row: dict) -> str:
-    """The tailored résumé LaTeX for this job — the writer drafts answers from it."""
-    key = row.get("resume_tex_key")
-    if not key:
-        return ""
-    try:
-        return stores.artifacts.get(key).decode()
-    except Exception:
-        return ""
-
-
-def _resume_pdf_path(row: dict) -> str:
-    """Absolute path to the tailored résumé PDF, for the browser to upload."""
-    key = row.get("resume_s3_key")  # "resumes/<pk>.pdf"
-    if not key or not key.endswith(".pdf"):
-        return ""
-    p = Path(get_settings().local_dir) / "artifacts" / key
-    return str(p.resolve()) if p.exists() else ""
-
-
 def ask_human(question: str, tool_context: ToolContext) -> dict:
     """Ask the human a question the agent can't answer from approved data. PAUSES
     the run; the dashboard surfaces it and the run resumes with the answer."""
@@ -308,12 +202,16 @@ scorer = LlmAgent(
     instruction=(
         "You are a senior technical recruiter scoring how well ONE candidate fits ONE role.\n\n"
         "CANDIDATE — résumé (LaTeX source):\n{base_latex}\n\n"
-        "CANDIDATE HARD CONSTRAINTS — if the role violates ANY of these, it is a "
+        # These two blocks were once spliced into each other: the "what they are
+        # looking for" heading landed in the middle of the hard-constraints
+        # sentence, so the model read "…it is a WHAT THE CANDIDATE IS LOOKING
+        # FOR" and the dealbreaker rule lost its subject. Keep them separate.
         "WHAT THE CANDIDATE IS LOOKING FOR:\n{prefs_brief}\n\n"
+        "CANDIDATE HARD CONSTRAINTS — if the role violates ANY of these, it is a "
         "DEALBREAKER: score 1-2 and say which one:\n{prefs_notes}\n\n"
         "ROLE — {company}, job description / title:\n{jd_text}\n\n"
         "Score fit 0-10 weighing skills/stack overlap (highest), seniority fit, domain "
-        "relevance, and hard dealbreakers (a real dealbreaker caps at 3). Anchors: "
+        "relevance, and hard dealbreakers (a real dealbreaker caps at 2). Anchors: "
         "3=stretch, 5=generic, 7=worth applying, 9-10=exceptional. Be calibrated and "
         "slightly conservative. If the job description is only a title with little detail, "
         "score from the title + résumé rather than refusing. Return the score and a "
@@ -401,8 +299,12 @@ critic = LlmAgent(
         "emphasis-only tweak. NEVER reply with prose to the user, never offer options, "
         "never ask for inputs or credentials, never say you are 'ready to submit' — "
         "you do not fill forms and you do not talk to anyone.\n"
-        "If {tailored?} is empty, the tailor failed to save a résumé: say exactly "
-        "NO_RESUME_SAVED and call exit_loop.\n\n"
+        # Refer to the section, do not interpolate it. `{tailored?}` here expanded
+        # to the WHOLE résumé in the middle of this sentence, so the critic read
+        # "If <the entire LaTeX source> is empty…" and then the same résumé
+        # again below.
+        "If the TAILORED RÉSUMÉ section below is empty, the tailor failed to save a "
+        "résumé: say exactly NO_RESUME_SAVED and call exit_loop.\n\n"
         "Review the tailored résumé against the job. Bias HARD toward APPROVING — the "
         "goal is a light touch, not a polished rewrite.\n\n"
         "TAILORED RÉSUMÉ:\n{tailored?}\n\n"

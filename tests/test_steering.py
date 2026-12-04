@@ -65,7 +65,6 @@ def test_api_validation_conflict_and_persistence():
 def test_adk_agents_reload_guidance_without_expanding_owner_braces():
     from google.adk.models.llm_request import LlmRequest
 
-    from agent.finder import root_agent
     from agent.graph import applier, critic, review_agent, scorer, tailor
 
     for agent in [
@@ -73,7 +72,6 @@ def test_adk_agents_reload_guidance_without_expanding_owner_braces():
         tailor,
         critic,
         applier,
-        root_agent,
         review_agent.sub_agents[0],
         *review_agent.sub_agents[1].sub_agents,
     ]:

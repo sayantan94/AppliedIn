@@ -106,10 +106,12 @@ def _bridge(payload: dict, timeout: int = 600) -> list:
 def _catalog_at(root: str, config_dir: str) -> tuple:
     repo = Path(root)
     if not (repo / "providers/_http.mjs").exists():
+        who = os.environ.get("APPLIEDIN_USER", "")
         port = os.environ.get("APPLIEDIN_WEB_PORT", "8787")
+        how = f"--user {who}" if who else f"--port {port}"
         raise ValueError(
             f"Career Ops is not installed for this instance. "
-            f"Run ./appliedin start --port {port} to install it."
+            f"Run ./appliedin start {how} to install it."
         )
     revision = subprocess.run(
         ["git", "-C", root, "rev-parse", "HEAD"], capture_output=True, text=True, check=True

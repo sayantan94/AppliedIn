@@ -31,8 +31,6 @@ _LABEL = {
     "error": "⚠️ Error",
 }
 
-_seen: set[str] = set()  # (day|pk|kind) already written this process — dedup retries
-
 
 def _path() -> Path:
     return Path(get_settings().local_dir) / "memory.md"

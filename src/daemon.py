@@ -584,8 +584,9 @@ def _claim_instance() -> None:
                 f"({get_settings().redis_url}) belongs to the AppliedIn instance "
                 f"running on port {owner}. Two instances on one database share a "
                 "board and would apply each other's jobs. Start this one with "
-                "`./appliedin start --port <port>` so it gets its own, or set a "
-                "different APPLIEDIN_REDIS_URL.")
+                "`./appliedin start --user <name>` so it gets its own (add one "
+                "with `./appliedin user add <name>`), or set a different "
+                "APPLIEDIN_REDIS_URL.")
     flags.set_flag("instance_port", mine)
 
 

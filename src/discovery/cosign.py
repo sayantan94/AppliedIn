@@ -229,7 +229,83 @@ def excluded_by(title: str, prefs: dict) -> str:
         word = word.strip().lower()
         if word and re.search(rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])", low):
             return word
+        # Nobody titles a role "requires a security clearance". They write
+        # "(TS Cleared)" or "TS/SCI", so excluding the phrase hid none of them
+        # and cleared roles led the results of an owner who cannot hold one.
+        if "clearance" in word and _CLEARED.search(low):
+            return word
     return ""
+
+
+_CLEARED = re.compile(
+    r"(?<![a-z0-9])(?:cleared|clearance|ts/?sci|ts\s*/\s*sci|top secret|secret clearance"
+    r"|polygraph|public trust)(?![a-z0-9])")
+
+# Words that name a KIND of job, grouped with the titles that mean the same
+# thing. A search containing one is a search for that kind of job.
+_ROLE_GROUPS = [
+    ("engineer", "developer", "programmer", "sde", "swe", "sdet", "sre"),
+    ("scientist", "researcher"),
+    ("designer",), ("architect",), ("manager",), ("director",), ("analyst",),
+    ("consultant",), ("specialist",), ("administrator",), ("technician",),
+    ("recruiter",), ("writer",), ("accountant",), ("nurse",),
+    ("counsel", "attorney", "lawyer", "paralegal"),
+]
+_ROLE_OF = {word: group for group in _ROLE_GROUPS for word in group}
+
+
+def _words(text: str) -> list[str]:
+    return [w[:-1] if len(w) > 3 and w.endswith("s") else w
+            for w in re.findall(r"[a-z0-9+#]+", text.lower())]
+
+
+def off_topic(title: str, term: str) -> str:
+    """Why this title is not what was searched for, or "".
+
+    Cosign matches the search against the whole posting and returns the newest
+    first, so "Software Engineer" comes back led by "Manager" and "Senior Tax
+    Analyst": postings that mention engineers somewhere. When the search names a
+    kind of job, a result has to BE that kind of job, judged on its title.
+
+    Deliberately narrow. Only the role word is required ("engineer", or a title
+    that means the same), not the words around it, so "Machine Learning
+    Engineer" still answers "Software Engineer". A search with no role word in
+    it ("rust embedded", "ai agents") is a topic, and nothing is hidden.
+    """
+    wanted = [w for w in _words(term) if w in _ROLE_OF]
+    if not wanted:
+        return ""
+    have = set(_words(title))
+    if any(have & set(_ROLE_OF[w]) for w in wanted):
+        return ""
+    return f"not a{'n' if wanted[0][0] in 'aeiou' else ''} {wanted[0]} title"
+
+
+def _agrees(row: dict, url: str) -> int:
+    """How many words of the company's name appear in the posting's address."""
+    slug = set(re.findall(r"[a-z0-9]+", url.lower()))
+    return len(slug & set(re.findall(r"[a-z0-9]+", row["company"].lower())))
+
+
+def _same_posting(rows: list[dict]) -> list[dict]:
+    """One row per posting.
+
+    Cosign lists a posting under every organisation linked to it, so a role at a
+    startup appears again under its investor: same URL, different company name.
+    Kept is the one whose name the posting's own address agrees with, since the
+    board in the URL belongs to the employer.
+    """
+    best: dict[str, dict] = {}
+    order: list[str] = []
+    for row in rows:
+        url = row["url"]
+        if url not in best:
+            best[url] = row
+            order.append(url)
+            continue
+        if _agrees(row, url) > _agrees(best[url], url):
+            best[url] = row
+    return [best[u] for u in order]
 
 
 def _args(filters: dict, cursor: str | None) -> dict:
@@ -254,7 +330,8 @@ def _args(filters: dict, cursor: str | None) -> dict:
     return args
 
 
-def _view(raw: dict, prefs: dict, tracked: dict, handled: set, board: dict) -> dict | None:
+def _view(raw: dict, prefs: dict, tracked: dict, handled: set, board: dict,
+          term: str = "") -> dict | None:
     url = str(raw.get("url") or "")
     if raw.get("closed") or not url.startswith("https://") or not raw.get("title"):
         return None
@@ -275,6 +352,7 @@ def _view(raw: dict, prefs: dict, tracked: dict, handled: set, board: dict) -> d
         "url": url,
         "description": raw.get("description") or "",
         "excluded": excluded_by(raw["title"], prefs),
+        "off_topic": off_topic(raw["title"], term),
         "state": state,
         "pk": pk,
     }
@@ -355,7 +433,7 @@ def search(filters: dict, cursor: str | None = None, client: httpx.Client | None
         for raw in page.get("page") or []:
             if us_only and not is_us(raw.get("location", ""), raw.get("cities")):
                 continue
-            row = _view(raw, prefs, tracked, handled, board)
+            row = _view(raw, prefs, tracked, handled, board, str(filters.get("term") or ""))
             if row is None:
                 continue
             jobs.append(row)
@@ -363,6 +441,7 @@ def search(filters: dict, cursor: str | None = None, client: httpx.Client | None
         cursor = None if done else page.get("continueCursor")
         if done or len(jobs) >= PAGE // 2:
             break
+    jobs = _same_posting(jobs)
     _remember(jobs)
     return {"jobs": jobs, "cursor": cursor, "done": done}
 
@@ -435,9 +514,6 @@ def _salary(job: dict) -> str:
     if low and high:
         return f"{fmt(low)}–{fmt(high)}"
     return fmt(low or high) if (low or high) else ""
-
-
-STEPS = ("Score", "Tailor", "Check", "Apply", "Submitted")
 
 
 def _steps(prog: dict, row: dict) -> dict:

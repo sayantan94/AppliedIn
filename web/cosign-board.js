@@ -83,6 +83,9 @@ export const sourceOf = url => {
   return hit ? hit[1] : host.replace(/^(www|careers|jobs|boards|job-boards)\./, '');
 };
 const STATES = {pipeline:'In pipeline', handled:'Already handled', dismissed:'Dismissed'};
+// Why a result is kept out of the list by default: a title the owner's
+// preferences exclude, or one that is not the kind of job that was searched for.
+const hiddenWhy = job => job.excluded || job.off_topic || '';
 // Cosign serves 30 roles a request; a useful first screen is about a hundred.
 const TARGET = 100;
 const STAGE_MAX = 200;  // matches cosign.STAGE_MAX on the server
@@ -414,7 +417,7 @@ class CosignBoard extends HTMLElement {
         if (seq !== this.seq) return;  // a newer search replaced this one
         this.cursors[city] = page.done ? null : page.cursor;
         const fresh = merge(this.jobs, page.jobs, targets.length > 1 || this.cities.length > 1);
-        const shown = page.jobs.filter(j => this.showExcluded || !j.excluded).length;
+        const shown = page.jobs.filter(j => this.showExcluded || !hiddenWhy(j)).length;
         this.progress[city] = {state: 'done', count: (this.progress[city].count || 0) + shown};
         this.done = Object.values(this.cursors).every(c => !c) && Object.keys(this.cursors).length >= targets.length;
         if (this.jobs.length) this.renderList(new Set(fresh.map(j => j.id)));
@@ -578,21 +581,21 @@ class CosignBoard extends HTMLElement {
     if (scroll) list.scrollTop = 0;
   }
 
-  visible() { return this.jobs.filter(j => this.showExcluded || !j.excluded); }
+  visible() { return this.jobs.filter(j => this.showExcluded || !hiddenWhy(j)); }
 
   renderList(arrived = null) {
     const rows = this.visible();
-    const hidden = this.jobs.length - this.jobs.filter(j => !j.excluded).length;
+    const hidden = this.jobs.length - this.jobs.filter(j => !hiddenWhy(j)).length;
     this.status(this.jobs.length ? `${rows.length.toLocaleString()} role${rows.length === 1 ? '' : 's'}${this.filling ? ' · finding more…' : this.done ? '' : ' so far'}` : 'No roles found');
     const toggle = this.$('.co-toggle-excluded');
     toggle.hidden = !hidden;
-    toggle.textContent = this.showExcluded ? `Hide ${hidden} excluded` : `Show ${hidden} excluded`;
+    toggle.textContent = this.showExcluded ? `Hide ${hidden} hidden` : `Show ${hidden} hidden`;
     let stagger = 0;
     this.$('.co-list').innerHTML = rows.map(job => {
-      const tag = STATES[job.state] || (job.excluded ? `Excluded · ${job.excluded}` : '');
+      const tag = STATES[job.state] || (job.excluded ? `Excluded · ${job.excluded}` : job.off_topic ? `Hidden · ${job.off_topic}` : '');
       const enter = !arrived || arrived.has(job.id) ? ` co-enter" style="--i:${Math.min(stagger++, 12)}` : '';
       const meta = [salary(job), places(job.location, 2)].filter(Boolean).map(esc).join(' · ');
-      return `<li class="co-row${job.excluded ? ' co-dim' : ''}${enter}" data-id="${esc(job.id)}" aria-selected="${job.id === this.active}">
+      return `<li class="co-row${hiddenWhy(job) ? ' co-dim' : ''}${enter}" data-id="${esc(job.id)}" aria-selected="${job.id === this.active}">
         <label class="co-pick" title="${job.state === 'new' ? 'Select' : esc(tag)}"><input type="checkbox" ${this.selected.has(job.id) ? 'checked' : ''} ${job.state === 'new' ? '' : 'disabled'} aria-label="Select ${esc(job.title)}"></label>
         <button type="button" class="co-open">${logo(job, 34)}<span class="co-row-text"><span class="co-row-title">${esc(job.title)}</span><span class="co-row-company">${esc(job.company)}</span><span class="co-row-meta">${meta}</span></span><span class="co-row-side"><time>${esc(age(job.posted))}</time><span class="co-src">via ${esc(sourceOf(job.url))}</span>${tag ? `<span class="co-tag${STATES[job.state] ? ' co-tag-on' : ''}">${esc(tag)}</span>` : ''}</span></button></li>`;
     }).join('') + (this.filling ? SKELETON(2) : '');
@@ -632,7 +635,8 @@ class CosignBoard extends HTMLElement {
       <h3>${esc(job.title)}</h3>
       <p class="co-detail-meta">${meta.map(esc).join(' · ')}</p>
       ${pay ? `<p class="co-detail-pay">${esc(pay)}</p>` : ''}
-      ${job.excluded ? `<p class="co-note">This title matches <b>${esc(job.excluded)}</b>, which your preferences exclude.</p>` : ''}
+      ${job.excluded ? `<p class="co-note">This title matches <b>${esc(job.excluded)}</b>, which your preferences exclude.</p>`
+        : job.off_topic ? `<p class="co-note">Hidden from your search because this is <b>${esc(job.off_topic)}</b>. The posting only mentions what you searched for.</p>` : ''}
       <div class="co-detail-actions">${staged
         ? `<span class="co-tag co-tag-on">${esc(STATES[job.state] || job.state)}</span>${live ? `<span class="co-live" data-phase="${esc(live.phase)}">${esc(live.label)}</span>` : ''}`
         : `<button type="button" class="btn btn-primary" data-act="prepare">Score & tailor</button><button type="button" class="btn btn-amber" data-act="apply">Apply</button>`}

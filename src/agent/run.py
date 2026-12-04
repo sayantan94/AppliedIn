@@ -71,9 +71,10 @@ def _base_latex() -> str:
     # Strip \pdfinfo metadata — its aspirational "Staff AI Engineer" title was
     # being read by the agents as the real current role. They should only see
     # the résumé body (real titles live in the \resumeSubheading lines).
+    from core.config import base_resume_path
     from tools.render import _sanitize
 
-    path = Path(get_settings().config_dir).parent / "resume" / "base.tex"
+    path = base_resume_path()
     return _sanitize(path.read_text()) if path.exists() else ""
 
 
@@ -139,8 +140,20 @@ def _github_context() -> str:
     from tools.github import fetch_github_context
 
     try:
-        prefs = load_preferences(Path(get_settings().config_dir) / "preferences.yaml")
-        return fetch_github_context(prefs.github or "")
+        from core.config import own_setting
+
+        s = get_settings()
+        if s.user:
+            # A named user gets their OWN profile or none. The shared .env and
+            # the shipped preferences both name somebody, and the tailor is told
+            # this profile is the candidate's own work.
+            url = (s.github or "").strip() if own_setting("APPLIEDIN_GITHUB") else ""
+            return fetch_github_context(url) if url else ""
+        # The private setting wins over the tracked file: see Settings.github.
+        url = (s.github or "").strip()
+        if not url:
+            url = load_preferences(Path(s.config_dir) / "preferences.yaml").github or ""
+        return fetch_github_context(url)
     except Exception:
         return ""
 
@@ -828,10 +841,8 @@ def run_queued(item: dict, q: Any) -> dict:
 
 async def _apply_direct(pk: str, stores: Any) -> dict:
     """Drive the browser apply for a human-approved job — pure code, no LLM in the
-    control path. Fills from the answer bank, uploads the tailored PDF, drafts
-    open-ended answers via the writer, submits, and records the honest outcome."""
-    import base64
-
+    control path. Fills from the answer bank, uploads the tailored PDF, submits,
+    and records the honest outcome."""
     from core.events import emit
     from tools.browser_apply import apply as browser_apply
     from tools.credentials import get_login
@@ -1010,10 +1021,8 @@ async def _apply_direct(pk: str, stores: Any) -> dict:
     emit("running", pk=pk, agent="applier", detail="filling the form…", url=jd_url)
 
     result = await browser_apply(
-        jd_url, company, facts, get_settings().browser_model,
-        pk=pk, jd_text=jd_text, resume_tex=resume_tex,
-        github=_github_context(), resume_path=resume_path,
-        account=account,
+        jd_url, company, facts, pk=pk, resume_tex=resume_tex,
+        resume_path=resume_path, account=account,
     )
     try:
         if workday_accounts.remember(company, account, result, stores.secrets):
@@ -1022,16 +1031,6 @@ async def _apply_direct(pk: str, stores: Any) -> dict:
     except Exception:  # noqa: BLE001
         log.warning("could not save the Workday login for %s", company, exc_info=True)
 
-    shot = result.pop("screenshot_b64", None)
-    if shot:
-        try:
-            key = stores.artifacts.put("screenshots", f"{pk}.png",
-                                       base64.b64decode(shot), "image/png")
-            cur = stores.tracking.get(pk) or {}
-            stores.tracking.set_status(pk, cur.get("status", "submitting"),
-                                       screenshot_s3_key=key)
-        except Exception as exc:
-            log.warning("could not save screenshot for %s: %s", pk, exc)
     # Bookkeeping, and it runs BEFORE the outcome is recorded. If it raises, a
     # confirmed submission never reaches `applied`, the worker sees a crash and
     # retries, and the job is applied to a second time. So none of it may raise.
@@ -1040,13 +1039,8 @@ async def _apply_direct(pk: str, stores: Any) -> dict:
         if fields:  # what the form REALLY held (incl. every checkbox) — for the drawer
             cur = stores.tracking.get(pk) or {}
             stores.tracking.set_status(pk, cur.get("status", "submitting"), fields=fields)
-        for q, a in (result.pop("drafted", None) or {}).items():
-            # Bank writer-drafted answers (company scope) so a re-run or another job at
-            # the same company reuses them instead of redrafting from scratch.
-            from core.models import AnswerScope
-            stores.answer_bank.put(q, a, AnswerScope.COMPANY, company=company, source="writer")
     except Exception:  # noqa: BLE001
-        log.warning("could not save the form fields / drafted answers for %s", pk,
+        log.warning("could not save the form fields for %s", pk,
                     exc_info=True)
 
     status = result.get("status")
@@ -1305,18 +1299,6 @@ def _art_url(key: str | None) -> str | None:
     return f"/artifact/{quote(key, safe='/')}"
 
 
-def _apply_outcome(resp: Any) -> dict:
-    """Unwrap the apply_to_job return from ADK's function-response envelope, so we
-    can see whether the browser agent actually confirmed a submit."""
-    if isinstance(resp, dict):
-        if "status" in resp:
-            return resp
-        for v in resp.values():  # ADK sometimes wraps as {"result": {...}}
-            if isinstance(v, dict) and "status" in v:
-                return v
-    return {}
-
-
 # Reason codes whose plain meaning is "the board said no", not "something broke".
 # Without this they surfaced as a bare code next to red FAILED styling and read as
 # a bug in the pipeline, which sent the owner looking for a fault that was not
@@ -1393,7 +1375,6 @@ async def _drive_async(runner: Runner, pk: str, message: Any, stores: Any, *,
     from core.events import emit
 
     last_author = None
-    apply_result: Any = None  # the browser apply() return, if the applier ran it
     auto_go = False           # approval auto-granted → run _apply_direct after close
     # aclosing() closes the run generator in THIS context when we return early
     # (score-skip / gate) — otherwise ADK's OTel span detach fires in the wrong
@@ -1483,8 +1464,6 @@ async def _drive_async(runner: Runner, pk: str, message: Any, stores: Any, *,
                 break  # leave the agent loop; aclosing() closes the generator
 
             for fr in event.get_function_responses() or []:  # tool result = OUTPUT
-                if fr.name == "apply_to_job":
-                    apply_result = fr.response  # capture, to verify a real submit
                 emit("result", pk=pk, agent=author, detail=fr.name, output=_short(fr.response))
 
     if auto_go:
@@ -1522,22 +1501,15 @@ async def _drive_async(runner: Runner, pk: str, message: Any, stores: Any, *,
         emit("gate", pk=pk, detail="Résumé ready for review. Nothing submitted.")
         return {"result": "prepared", "pk": pk}
 
-    # The run finished without gating. Only call it APPLIED if the browser agent
-    # actually confirmed a submit — otherwise it FAILED (dead/404 posting, no form
-    # found, or the apply step never ran), and we record WHY on the row.
+    # The run finished without gating: the applier ended its turn without
+    # raising the approval gate, which is its only job. No agent in this graph
+    # holds a tool that submits, so nothing went out. There used to be a branch
+    # here that recorded APPLIED from a tool response; with no such tool it was
+    # unreachable, and a way to mark a job applied that nothing can exercise is
+    # a way to mark one applied by mistake.
     final = stores.tracking.get(pk) or {}
-    outcome = _apply_outcome(apply_result)
-    if outcome.get("status") == "applied":
-        confirmation = outcome.get("confirmation") or "submitted"
-        stores.tracking.set_status(pk, Status.APPLIED, confirmation_id=confirmation)
-        _note_rotation_use(pk, stores)
-        emit("applied", pk=pk, detail=confirmation, url=final.get("jd_url"),
-             screenshot=_art_url(final.get("screenshot_s3_key")))
-        return {"result": "done", "pk": pk}
-
-    reason = _fail_reason(outcome)
-    stores.tracking.set_status(pk, Status.FAILED, fail_reason=reason,
-                               fail_kind=outcome.get("reason") or "")
+    reason = _fail_reason({})
+    stores.tracking.set_status(pk, Status.FAILED, fail_reason=reason, fail_kind="")
     emit("error", pk=pk, agent="applier", detail=reason, url=final.get("jd_url"),
          screenshot=_art_url(final.get("screenshot_s3_key")))
     log.info("failed pk=%s: %s", pk, reason)

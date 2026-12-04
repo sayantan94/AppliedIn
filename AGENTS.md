@@ -98,6 +98,20 @@ renders without raising.
 These can be edited later in the dashboard, so a first run does not need them
 perfect. It does need at least one company, or discovery has nothing to scan.
 
+The two tracked files are the SHIPPED DEFAULTS. Do not edit them to set up a
+person: the dashboard saves to a private copy under `<local_dir>/config/`
+(`.local/config/watchlist.yaml`, `.local/config/preferences.yaml`), which is
+git-ignored, per instance, and read instead of the tracked file once it exists.
+To set an instance up by hand, write that private copy. An instance may also carry
+its own résumé (`<local_dir>/resume/base.tex`) and its own `.env`
+(`<local_dir>/.env`, layered over the shared one), so one checkout can run a
+separate instance per person. An instance is identified by a USER, not a port:
+`./appliedin user add <name>` registers one (`core/users.py` allocates the port,
+directory and Redis database), and every command takes `--user <name>`. The
+registry (`users.local.yaml`) and every `.local-<name>/` directory are
+git-ignored; nothing about a user belongs in a tracked file. The GitHub profile the
+tailor reads is overridden the same way, with `APPLIEDIN_GITHUB` in `.env`.
+
 ### 6. Start it
 
 ```bash
@@ -296,10 +310,14 @@ probably never saw them: check whether the company should be `discovery: browser
 These are enforced in code, not requested in prompts, because a rule that lives
 only in a prompt is a rule nobody is enforcing. Do not move them into a prompt.
 
-- **Never declare a protected characteristic.** `guard_value()` in
-  `claude_chrome.py` intercepts every value the model writes. Disability, veteran
-  status, race and gender may be declined but never affirmed. Negatives must still
-  go through, or a required field is left blank rather than correctly declined.
+- **Never declare a protected characteristic.** The browser session types in
+  another process, so no function can intercept its keystrokes. The guard is at
+  both ends instead, in `claude_chrome.py`: `apply_chrome()` withholds any
+  affirming answer from the session before it starts, and `_verify()` refuses to
+  record a run whose report shows one was entered. `/extension/plan` applies the
+  same check to what it offers the extension. Disability, veteran status, race
+  and gender may be declined but never affirmed. Negatives must still go through,
+  or a required field is left blank rather than correctly declined.
 - **Never apply twice.** Checked in `browser_apply.apply()` and again immediately
   before submit.
 - **Never record an application the page did not confirm.** An unconfirmed submit
@@ -338,6 +356,8 @@ more than an assertion on its own.
   hold real personal data and are already gitignored: saved logins, the answer
   bank, tailored résumés and application screenshots all live in `.local/`.
   `config/watchlist.yaml` and `config/preferences.yaml` ARE tracked, so treat
-  them as public.
+  them as public: they are the shipped defaults, and a person's own settings
+  belong in the private copies under `<local_dir>/config/` (see
+  `discovery/watchlist.py`).
 - The dashboard has no build step. Plain ES modules and plain CSS, using the
   tokens already in `web/styles.css`.

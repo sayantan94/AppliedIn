@@ -4,27 +4,35 @@
     APPLIEDIN_MODE=cloud                          (EventBridge + SQS drive it)
 
 Daemon lifecycle (local):
-    start [--no-discover] [--port N] [--fresh]
-               Launch the daemon in the background (cron finder + queue worker
-               + dashboard). --no-discover turns the crawler off: dashboard +
-               queue worker only, for testing the approval flow without crawling.
+    start [--user NAME] [--no-discover] [--fresh]
+               Launch the daemon in the background (scheduled discovery + queue
+               workers + dashboard). --no-discover turns the crawler off.
     stop       Stop the running daemon.
     status     Is the daemon up? + the pipeline board (what's in each state).
     logs       Tail the background daemon's log (Ctrl-C to stop following).
 
-Two instances at once (--port):
-    Any port other than 8787 is a SEPARATE instance and shares no data with the
-    default one: its own `.local-<port>` directory (board, answer bank, profiles,
-    résumés, logins) and its own Redis database, so it cannot see or dispatch the
-    other's applications. The port is the instance's identity, so every lifecycle
-    command takes it:
+One instance per person (--user):
+    Each user is a SEPARATE instance: their own directory (board, answer bank,
+    résumé, preferences, watchlist, logins, their own .env) and their own Redis
+    database, so one user's instance cannot see or dispatch another's
+    applications. Several can run at once. The user is the instance's identity,
+    so every command takes it:
 
-        appliedin start  --port 8788 --fresh   # a clean instance, no history
-        appliedin status --port 8788
-        appliedin stop   --port 8788
+        appliedin user add alex --resume ~/alex.tex --github https://github.com/alex
+        appliedin start  --user alex
+        appliedin status --user alex
+        appliedin stop   --user alex
+        appliedin users                      # who exists, and who is running
+        appliedin user default alex          # who a bare command means
 
-    --fresh empties that instance first. It refuses to run against the default
-    instance, where it would delete the real board and every tailored résumé.
+    A board from before users existed is adopted, not moved:
+
+        appliedin user add alex --adopt-port 8788
+
+    --fresh empties that user's instance first. It refuses to wipe the original
+    unnamed board (`.local`), which holds the real history.
+
+    --port still works for boards that have not been adopted by a user.
 
 One-shot commands:
     discover   Find new jobs across the watchlist and enqueue them.
@@ -59,75 +67,80 @@ from core.stores import make_stores
 log = get_logger(__name__)
 
 
-DEFAULT_PORT = 8787
-
-# Where a second instance keeps its own everything. Every path and connection in
-# the product already derives from three settings — the web port, `local_dir` and
-# `redis_url` — so an isolated instance is those three moved together, and nothing
-# else in the codebase needs to know instances exist.
-#
-# The port IS the instance identity, deliberately: `stop --port 8788` has to find
-# the same state `start --port 8788` created, and remembering a second flag to
-# say which instance you meant is a way to stop the wrong one. So a non-default
-# port always implies its own directory and its own Redis database.
-#
-# Redis is the part that would otherwise leak. The tracking rows, the apply queue
-# and the activity feed all live in one database with unprefixed keys, so two
-# instances pointed at db 0 would share a board: the new one would list the old
-# one's applications and could dispatch them. Each instance gets its own db index
-# instead, derived from the port so it is the same one every time.
-_REDIS_DBS = 15   # a stock Redis serves 0-15; 0 stays reserved for the default
+from core import users  # noqa: E402
+from core.users import DEFAULT_PORT  # noqa: E402
 
 
-def _instance_db(port: int) -> int:
-    return 1 + (port % _REDIS_DBS)
+def _select(user: str | None = None, port: int | None = None) -> users.User | None:
+    """Which instance a command is about. None means "whatever .env says".
+
+    In order: the user named on the command line; a port named on the command
+    line (the user who owns it, or the unnamed board that port has always
+    meant); APPLIEDIN_USER; the registry's default user.
+    """
+    if user:
+        found = users.get(users.slug(user))
+        if found is None:
+            raise users.UserError(
+                f"There is no user called {user!r}. Add them with "
+                f"`appliedin user add {user}`, or see `appliedin users`.")
+        return found
+    if port is not None:
+        return users.by_port(port) or users.legacy(port)
+    named = (os.environ.get("APPLIEDIN_USER") or users.default_name()).strip()
+    return users.get(named) if named else None
 
 
-def _apply_instance(port: int | None, *, fresh: bool = False) -> dict:
-    """Point this process at one instance. Returns what it decided, for reporting.
+def _apply_instance(who: users.User | None, *, fresh: bool = False) -> dict:
+    """Point this process at one user's instance. Returns what it decided.
 
     Called before anything reads settings, and it clears the settings cache so a
     value read earlier cannot outlive the switch.
     """
-    chosen = int(port or os.environ.get("APPLIEDIN_WEB_PORT") or DEFAULT_PORT)
-    os.environ["APPLIEDIN_WEB_PORT"] = str(chosen)
-    out: dict = {"port": chosen, "instance": "default"}
-    if chosen != DEFAULT_PORT:
-        out["instance"] = f"port-{chosen}"
+    out: dict = {}
+    if who is not None:
         # Set UNCONDITIONALLY. An earlier version deferred to an existing
         # APPLIEDIN_LOCAL_DIR "so an explicit value wins" — but .env already sets
         # one, so the isolation silently did nothing while --fresh went on to
         # delete what it believed was a scratch directory. It was the real one.
-        # A non-default port IS the instance; nothing inherited may redirect it.
-        os.environ["APPLIEDIN_LOCAL_DIR"] = f".local-{chosen}"
-        os.environ["APPLIEDIN_REDIS_URL"] = (
-            f"redis://localhost:6379/{_instance_db(chosen)}")
+        # The user IS the instance; nothing inherited may redirect it.
+        os.environ["APPLIEDIN_USER"] = who.name
+        os.environ["APPLIEDIN_WEB_PORT"] = str(who.port)
+        os.environ["APPLIEDIN_LOCAL_DIR"] = who.local_dir
+        os.environ["APPLIEDIN_REDIS_URL"] = who.redis_url
+        out["user"] = who.name or "(unnamed)"
+    # After the directory is settled and before anything reads a setting: this
+    # instance's own .env (if it has one) wins over the shared one.
+    from core.config import load_instance_env
+
+    if (own := load_instance_env()):
+        out["instance_env"] = own
     get_settings.cache_clear()
+    out["port"] = int(os.environ.get("APPLIEDIN_WEB_PORT") or DEFAULT_PORT)
     out["local_dir"] = get_settings().local_dir
     out["redis"] = get_settings().redis_url
     if fresh:
-        out["wiped"] = _wipe_instance()
+        out["wiped"] = _wipe_instance(who)
     return out
 
 
-def _wipe_instance() -> dict:
+def _wipe_instance(who: users.User | None = None) -> dict:
     """Empty this instance's state so it starts with no history at all.
 
-    Refuses to touch the default instance: `--fresh` on port 8787 would delete
-    the real board, the answer bank and every tailored résumé, and no flag should
-    be one keystroke away from that.
+    Refuses to touch the original unnamed board: `--fresh` there would delete the
+    real board, the answer bank and every tailored résumé, and no flag should be
+    one keystroke away from that.
     """
     import shutil
 
-    port = int(os.environ.get("APPLIEDIN_WEB_PORT", DEFAULT_PORT))
-    if port == DEFAULT_PORT:
-        return {"refused": "--fresh will not wipe the default instance on port "
-                           f"{DEFAULT_PORT}; give it a --port of its own"}
+    if who is None:
+        return {"refused": "--fresh needs to know whose instance to empty: give it "
+                           "a --user (or the --port of an unadopted board)"}
     # Checked before anything is deleted. `start --fresh` on an instance that
     # was already up used to wipe its directory and flush its Redis database
     # underneath the running daemon, and only then report "already running".
     if (pid := (_running_pid() or _port_pid())) is not None:
-        return {"refused": f"an instance is running on port {port} (pid {pid}); "
+        return {"refused": f"this instance is running (pid {pid}); "
                            "stop it before starting it fresh"}
     s = get_settings()
     done: dict = {"local_dir": s.local_dir, "redis": s.redis_url}
@@ -136,17 +149,18 @@ def _wipe_instance() -> dict:
     # The name has to prove it is this instance's own directory before anything
     # is deleted. Deriving the path and trusting it is what destroyed a real
     # `.local`: every check upstream passed, the path was simply wrong. A delete
-    # gets its own check, at the point of deletion, against the one name that
-    # could not belong to anybody else.
-    expected = f".local-{port}"
-    if local.name != expected:
-        return {"refused": f"expected this instance's directory to be named "
-                           f"{expected!r}, but it resolved to {str(local)!r}. "
-                           "Nothing was deleted.",
+    # gets its own check, at the point of deletion: the directory the settings
+    # resolved to must be the one this user is registered with, and it must be a
+    # `.local-…` directory, never `.local` itself.
+    expected = Path(who.local_dir).name
+    if local.name != expected or not expected.startswith(".local-"):
+        return {"refused": f"expected this instance's directory to be "
+                           f"{who.local_dir!r} (a `.local-…` directory), but it "
+                           f"resolved to {str(local)!r}. Nothing was deleted.",
                 "local_dir": str(local)}
     if s.redis_url.rstrip("/").endswith("/0"):
         return {"refused": "this instance resolved to Redis db 0, which is the "
-                           "default board. Nothing was deleted.",
+                           "original board. Nothing was deleted.",
                 "redis": s.redis_url}
     if local.exists():
         shutil.rmtree(local)
@@ -336,43 +350,109 @@ def resume(pk: str, answer: str) -> dict:
 
 
 
+def list_users() -> dict:
+    """Everyone this checkout runs for, and whether their instance is up."""
+    rows = [{"user": u.name, "running": users.is_running(u),
+             "dashboard": f"http://127.0.0.1:{u.port}",
+             "local_dir": u.local_dir, "redis_db": u.redis_db,
+             "own_resume": users.has_own_resume(u)} for u in users.all_users()]
+    return {"default": users.default_name() or None, "users": rows}
+
+
+def add_user(name: str, *, port: int | None = None, adopt_port: int | None = None,
+             resume: str = "", github: str = "") -> dict:
+    """Register a user and lay down what is theirs alone."""
+    tex = ""
+    if resume:
+        src = Path(resume).expanduser()
+        if not src.is_file():
+            raise users.UserError(f"There is no résumé at {resume!r}.")
+        tex = src.read_text()
+    who = users.create(name, resume_tex=tex, github=github, port=port, adopt_port=adopt_port)
+    local = Path(who.local_dir)
+    out: dict = {"status": "added", "user": who.name, "local_dir": who.local_dir,
+                 "dashboard": f"http://127.0.0.1:{who.port}", "redis_db": who.redis_db}
+    if tex:
+        out["resume"] = str(local / "resume" / "base.tex")
+    if github:
+        out["github"] = github
+    out["next"] = [
+        *([] if tex else [f"put their résumé at {local / 'resume' / 'base.tex'}"]),
+        f"appliedin start --user {who.name}",
+        "then set their preferences and companies in the dashboard",
+    ]
+    return out
+
+
 def main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(prog="appliedin", description=__doc__)
+    p = argparse.ArgumentParser(prog="appliedin", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     st = sub.add_parser("start")
     st.add_argument("--no-discover", action="store_true",
                     help="dashboard + queue worker only, no crawler")
     st.add_argument("--fresh", action="store_true",
-                    help="wipe this instance's state first, so it starts with no "
-                         "history. Requires a --port of its own; it refuses to "
-                         f"wipe the default instance on {DEFAULT_PORT}.")
-    # Every lifecycle command takes --port, because the port is how an instance is
-    # identified: `stop` without it would stop the default one instead.
-    for parser in (st, *[sub.add_parser(n) for n in
-                         ("stop", "status", "logs", "discover", "work", "run")]):
-        parser.add_argument("--port", type=int, default=None,
-                            help=f"web port (default {DEFAULT_PORT}). Any other "
-                                 "port is a separate instance with its own .local "
-                                 "directory and its own Redis database, so it "
-                                 "shares no data with the default one.")
+                    help="wipe this user's instance first, so it starts with no "
+                         "history. Requires a --user; it refuses to wipe the "
+                         "original unnamed board.")
     r = sub.add_parser("resume")
     r.add_argument("pk")
     r.add_argument("answer")
+    # Every command that touches an instance takes --user, because the user is
+    # how an instance is identified: `stop` without it would stop whichever one
+    # a bare command means instead.
+    for parser in (st, r, *[sub.add_parser(n) for n in
+                            ("stop", "status", "logs", "discover", "work", "run")]):
+        parser.add_argument("--user", default=None,
+                            help="whose instance this is about (see `appliedin users`). "
+                                 "Each user has their own board, résumé, preferences, "
+                                 "answers and logins.")
+        parser.add_argument("--port", type=int, default=None,
+                            help="a board from before users existed, by its web port. "
+                                 "Prefer --user; adopt the board with "
+                                 "`appliedin user add NAME --adopt-port N`.")
+    sub.add_parser("users", help="list the users and whether each is running")
+    u = sub.add_parser("user", help="add a user, or choose the default one")
+    usub = u.add_subparsers(dest="user_cmd", required=True)
+    ua = usub.add_parser("add")
+    ua.add_argument("name")
+    ua.add_argument("--resume", default="", help="their LaTeX résumé, copied into their instance")
+    ua.add_argument("--github", default="", help="their GitHub profile URL")
+    ua.add_argument("--port", type=int, default=None, help="web port (allocated if omitted)")
+    ua.add_argument("--adopt-port", type=int, default=None,
+                    help="take over an existing port-based board as it stands")
+    ud = usub.add_parser("default")
+    ud.add_argument("name")
 
     args = p.parse_args(argv)
+    try:
+        if args.cmd == "users":
+            print(json.dumps(list_users(), indent=2))
+            return
+        if args.cmd == "user":
+            if args.user_cmd == "add":
+                out = add_user(args.name, port=args.port, adopt_port=args.adopt_port,
+                               resume=args.resume, github=args.github)
+            else:
+                out = {"status": "default set", "user": users.set_default(args.name).name}
+            print(json.dumps(out, indent=2))
+            return
+        who = _select(getattr(args, "user", None), getattr(args, "port", None))
+    except users.UserError as exc:
+        print(json.dumps({"status": "refused", "error": str(exc)}, indent=2))
+        return
     # Switch instances BEFORE any command reads a setting: the pid file, the log,
     # the artifacts and the Redis connection all hang off this choice.
     instance = None
-    if getattr(args, "port", None) is not None or getattr(args, "fresh", False):
-        instance = _apply_instance(getattr(args, "port", None),
-                                   fresh=getattr(args, "fresh", False))
-        # `--fresh` with no port of its own would mean "wipe the real board". It
-        # is refused rather than partly honoured: starting anyway, having ignored
+    if who is not None or getattr(args, "fresh", False):
+        instance = _apply_instance(who, fresh=getattr(args, "fresh", False))
+        # `--fresh` with nobody named would mean "wipe the real board". It is
+        # refused rather than partly honoured: starting anyway, having ignored
         # the flag, is how someone ends up believing they are on a clean instance.
         if (instance.get("wiped") or {}).get("refused"):
             print(json.dumps({"status": "refused",
                               "error": instance["wiped"]["refused"],
-                              "hint": "appliedin start --port 8788 --fresh"},
+                              "hint": "appliedin start --user NAME --fresh"},
                              indent=2))
             return
     if args.cmd == "logs":  # streams to the terminal, not JSON
@@ -395,7 +475,7 @@ def main(argv: list[str] | None = None) -> None:
     elif args.cmd == "resume":
         out = resume(args.pk, args.answer)
     if instance and isinstance(out, dict):
-        out["instance"] = instance      # which board this answer is about
+        out["instance"] = instance      # whose board this answer is about
     print(json.dumps(out, indent=2, default=str))
 
 

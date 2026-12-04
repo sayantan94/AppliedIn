@@ -43,9 +43,7 @@ _MAX_HTML = 200_000  # cap the page text we hand the model
 
 
 
-_CRAWL_CEILING_S = 600  # 10 min per company — enterprise portals (Google, Oracle)
-# otherwise grind a full-watchlist sweep for HOURS; a crawl that needs longer is
-# stuck, not thorough. The company is simply skipped until the next sweep.
+
 
 
 def _browser_extract(url: str, company: str, prefs: Preferences) -> list[JobRecord]:

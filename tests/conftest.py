@@ -46,6 +46,56 @@ def _isolate_owner_config(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_private_config(tmp_path, monkeypatch):
+    """Tests read the SHIPPED watchlist and preferences, never this machine's own.
+
+    An instance may keep a private copy of either under its local directory, and
+    the loaders prefer it. The owner's private copy is exactly what a test must
+    not depend on (or write to), so the suite is pointed at an empty directory:
+    no override exists unless a test creates one.
+    """
+    try:
+        from discovery import watchlist
+
+        monkeypatch.setattr(watchlist, "_private_dir", lambda: tmp_path / "private-config")
+    except Exception:  # noqa: BLE001 — never block a run on the isolation itself
+        pass
+
+
+@pytest.fixture(autouse=True)
+def _isolate_user_registry(tmp_path, monkeypatch):
+    """The suite has no users unless a test adds one.
+
+    The registry of people this checkout runs for is a file in the working
+    directory. A test that read the owner's would behave differently on every
+    machine, and one that wrote to it would add a fixture name to a real list.
+    """
+    try:
+        from core import users
+
+        monkeypatch.setattr(users, "_registry_path", lambda: tmp_path / "users.local.yaml")
+    except Exception:  # noqa: BLE001 — never block a run on the isolation itself
+        pass
+
+
+@pytest.fixture(autouse=True)
+def _isolate_browser_markers(tmp_path, monkeypatch):
+    """A test must not see, or be seen by, an instance running on this machine.
+
+    Browser sessions leave marker files in a shared directory so separate
+    instances can yield to each other's applications. A daemon applying in the
+    background would otherwise make "no application is running" false inside
+    the suite, and a test's fake session would make a real crawl wait.
+    """
+    try:
+        from tools import claude_chrome
+
+        monkeypatch.setattr(claude_chrome, "_LIVE_DIR", tmp_path / "live-markers")
+    except Exception:  # noqa: BLE001 — never block a run on the isolation itself
+        pass
+
+
+@pytest.fixture(autouse=True)
 def _isolate_owner_state(tmp_path, monkeypatch):
     # 1) Activity feed — emit() publishes to Redis and appends to the history the
     #    dashboard renders. Point it at an in-memory server instead.

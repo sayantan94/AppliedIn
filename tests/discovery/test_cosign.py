@@ -354,3 +354,70 @@ def test_the_timeline_reads_as_words_not_plumbing():
 def test_the_browsers_raw_report_is_not_a_timeline_line():
     raw = {"kind": "running", "agent": "browser", "detail": '{"outcome": "applied"}'}
     assert cosign._moment(raw) is None
+
+
+# --- results that are what was searched for --------------------------------
+# Cosign matches a search against the whole posting and returns the newest
+# first. Searching "Software Engineer" came back led by "Manager" and "Senior
+# Tax Analyst", the same role twice under two company names, and "(TS Cleared)"
+# roles for an owner whose preferences exclude clearance. The owner's word for
+# it was "random".
+
+
+@pytest.mark.parametrize("title,hidden", [
+    ("Software Engineer - Java", ""),
+    ("Machine Learning Engineer III", ""),          # a variant still answers it
+    ("Senior Full Stack Developer", ""),            # developer means engineer
+    ("SDE II", ""),
+    ("Engineers, Platform", ""),
+    ("Manager", "not an engineer title"),
+    ("Engineering Delivery Manager II", "not an engineer title"),   # mentions, is not
+    ("Senior Tax Analyst", "not an engineer title"),
+    ("Director, Engineering", "not an engineer title"),
+])
+def test_a_search_for_a_kind_of_job_hides_titles_that_are_not_that_job(title, hidden):
+    assert cosign.off_topic(title, "Senior Software Engineer") == hidden
+
+
+@pytest.mark.parametrize("term", ["rust embedded", "ai agents", "", "kubernetes"])
+def test_a_topic_search_hides_nothing(term):
+    """With no role word in it, the search is about subject matter, and the
+    title is not expected to repeat it."""
+    assert cosign.off_topic("Senior Tax Analyst", term) == ""
+
+
+@pytest.mark.parametrize("title,hit", [
+    ("Senior Software Engineer, Embedded (TS Cleared)", "security clearance"),
+    ("Flight Software Engineer - TS/SCI", "security clearance"),
+    ("Software Engineer (Secret Clearance)", "security clearance"),
+    ("Software Engineer, Polygraph required", "security clearance"),
+    ("Software Engineer, Clearing House", ""),
+    ("Software Engineer", ""),
+])
+def test_excluding_clearance_hides_the_ways_a_title_actually_says_it(title, hit):
+    assert cosign.excluded_by(title, {"exclude_keywords": ["security clearance"]}) == hit
+
+
+def test_clearance_titles_are_left_alone_unless_the_owner_excludes_clearance():
+    assert cosign.excluded_by("Engineer (TS Cleared)", {"exclude_keywords": ["intern"]}) == ""
+
+
+def test_a_posting_listed_under_its_investor_too_appears_once_as_the_employer(board):
+    url = "https://jobs.ashbyhq.com/apex-technology-inc/abc"
+    client = convex([ok([
+        posting("investor", "Flight Software Engineer", organizationName="Outsiders Fund", url=url),
+        posting("employer", "Flight Software Engineer", organizationName="Apex Space", url=url),
+        posting("other", "Software Engineer"),
+    ])])
+    page = cosign.search({"term": "engineer"}, client=client)
+    assert [(j["id"], j["company"]) for j in page["jobs"]] == [
+        ("employer", "Apex Space"), ("other", "Acme")]
+
+
+def test_search_marks_off_topic_rows_rather_than_dropping_them(board):
+    """Hidden, not deleted: the list says how many were hidden and can show
+    them, so a filter that guessed wrong is visible instead of silent."""
+    client = convex([ok([posting("a", "Software Engineer"), posting("b", "Senior Tax Analyst")])])
+    page = cosign.search({"term": "Software Engineer"}, client=client)
+    assert [(j["id"], j["off_topic"]) for j in page["jobs"]] == [
+        ("a", ""), ("b", "not an engineer title")]

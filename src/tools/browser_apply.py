@@ -2,35 +2,18 @@
 
 `apply()` fills and submits one application. The work happens in the owner's own
 Chrome (tools.claude_chrome); this module holds the parts that are true whichever
-way that goes: the duplicate guard, the résumé filename, the site-quirk rules, and
-the event emitter.
+way that goes: the duplicate guard, the site-quirk rules, and the field mapper the
+extension's assisted apply uses.
 """
 
 from __future__ import annotations
 
-import contextvars
 import json
 
 from core.logging import get_logger
 from core.steering import messages
 
 log = get_logger(__name__)
-
-# Per-run Chrome profile override. Chrome locks a user_data_dir to a single
-# process, so parallel applies (approve-all runs 5 at once) can't share the one
-# configured profile. A batch runner sets this contextvar to a distinct dir per
-# concurrent worker; a normal single apply leaves it empty and uses the config.
-_PROFILE_OVERRIDE: contextvars.ContextVar[str] = contextvars.ContextVar(
-    "appliedin_profile_dir", default="")
-
-
-def set_profile_override(path: str) -> None:
-    """Point THIS run's apply browser at a specific profile dir (contextvar-scoped
-    to the calling thread/task). Empty string clears it → falls back to config."""
-    _PROFILE_OVERRIDE.set(path or "")
-
-
-
 
 _APPLIED_STATUSES = ("applied", "applied_manual")
 
@@ -71,9 +54,9 @@ def _duplicate_refusal(pk: str, url: str = "") -> dict | None:
     return None
 
 
-async def apply(url: str, company: str, facts: dict, model: str, *, pk: str = "",
-                jd_text: str = "", resume_tex: str = "", github: str = "",
-                resume_path: str = "", account: dict | None = None) -> dict:
+async def apply(url: str, company: str, facts: dict, *, pk: str = "",
+                resume_tex: str = "", resume_path: str = "",
+                account: dict | None = None) -> dict:
     """Fill and SUBMIT this application. Returns one of:
       {status:'applied', confirmation}   {status:'gate', reason, question}
       {status:'failed', reason, detail}  {status:'unknown', detail}
@@ -96,8 +79,7 @@ async def apply(url: str, company: str, facts: dict, model: str, *, pk: str = ""
     if not ready:
         return {"status": "unknown", "detail": why}
     try:
-        return await apply_chrome(url, company, facts, model, pk=pk, jd_text=jd_text,
-                                  resume_tex=resume_tex, github=github,
+        return await apply_chrome(url, company, facts, pk=pk, resume_tex=resume_tex,
                                   resume_path=resume_path, account=account)
     except Exception as exc:  # noqa: BLE001
         # The form may already have been filled and submitted, so re-running could
@@ -120,17 +102,6 @@ def _site_rules(url: str, company: str) -> str:
     except Exception:  # noqa: BLE001
         log.debug("could not load company skills", exc_info=True)
         return ""
-
-
-# --- scripted apply: code drives, the model only maps + writes -----------------
-
-# A browser ERROR page — DNS failure, timeout, connection refused, blank tab.
-# This matters because the structural "the form is gone" test cannot tell a
-# confirmation screen from a page that never loaded: an error page has no submit
-# control, no text inputs and a short body, so a DNS failure was being recorded
-# as a submitted application. Positive proof of failure must veto that inference.
-
-
 
 
 def _map_fields(fields: list, facts: dict, company: str, jd_text: str) -> dict:
@@ -192,36 +163,6 @@ def _map_fields(fields: list, facts: dict, company: str, jd_text: str) -> dict:
         return out if isinstance(out, dict) else {}
     except Exception:
         return {}
-
-
-# Scores a document on how much it looks like a JOB APPLICATION form rather than
-# a page that merely has inputs. A résumé file input is the strongest signal, an
-# email field next; a plain count is not enough, because a careers page carries a
-# nav search box and a cookie form while the real application sits in an iframe.
-
-
-
-
-
-def _clean_resume_copy(src: str, name: str) -> str:
-    """Copy the tailored PDF to a temp file named '<Name> Resume.pdf' — a clean
-    name for the recruiter, and one that won't trip the upload widget (the raw
-    artifact name contains '#'). Falls back to the original path on any error."""
-    if not src:
-        return ""
-    import shutil
-    import tempfile
-    from pathlib import Path
-
-    try:
-        safe = "".join(c for c in name if c.isalnum() or c in " _").strip() or "Resume"
-        d = Path(tempfile.gettempdir()) / "appliedin_uploads"
-        d.mkdir(parents=True, exist_ok=True)
-        dst = d / f"{safe} Resume.pdf"
-        shutil.copyfile(src, dst)
-        return str(dst)
-    except Exception:
-        return src
 
 
 def _emit(pk: str, kind: str, **fields: object) -> None:

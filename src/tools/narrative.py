@@ -2,7 +2,7 @@
 
 When a job form asks an open-ended question ("Why are you interested in this
 role?", "Describe your experience with X"), we don't gate the human — a
-dedicated WRITER model (Sonnet by default) drafts a compelling, truthful answer
+dedicated WRITER model (APPLIEDIN_WRITER_MODEL) drafts a compelling, truthful answer
 grounded ONLY in the résumé, the candidate's GitHub, and the JD. The goal is to
 land an interview. If the question needs a fact that isn't in that material, it
 declines (CANNOT_ANSWER) so the human is asked instead.

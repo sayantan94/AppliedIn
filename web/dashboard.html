@@ -44,6 +44,16 @@
               <span class="brand-name">AppliedIn</span>
               <span class="brand-sub mono" id="env-pill">demo</span>
             </div>
+            <button id="btn-users" class="btn users-btn" type="button"
+              title="Users: each person has their own instance, with their own résumé, preferences, companies and board">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
+                stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                <circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c1.2-4 4-6 7.5-6s6.3 2 7.5 6"/>
+              </svg>
+              <span id="btn-users-label">Users</span>
+            </button>
+            <button id="btn-add-user" class="btn btn-primary users-add" type="button"
+              title="Add a person. They get a separate instance of their own.">+ Add user</button>
             <span id="paused-pill" class="paused-pill mono" hidden>⏸ paused</span>
             <span id="demo-pill" class="demo-pill mono" hidden>◈ sample data</span>
           </div>
@@ -192,7 +202,22 @@
                 </svg>
               </button>
               <div id="menu" class="menu" hidden>
-                <div class="settings-menu-title">Settings</div><div class="settings-menu-group">Automation</div>
+                <div class="settings-menu-title">Settings</div>
+                <div class="settings-menu-group">Users</div>
+                <div class="menu-field" id="m-users">
+                  <div class="menu-field-note mono" id="m-users-current">No user — this is the default instance</div>
+                  <ul class="wd-accounts" id="m-users-list"></ul>
+                </div>
+                <button class="menu-item menu-item-strong" id="m-user-add"
+                  title="Each user is a separate instance with their own résumé, preferences, companies, answers and board.">
+                  <span>Add a user…</span>
+                </button>
+                <button class="menu-item" id="m-resume-replace"
+                  title="Upload a new résumé (PDF or LaTeX) for the instance you are looking at. You see it before it is saved.">
+                  <span>Replace résumé…</span>
+                  <span class="menu-state mono" id="m-resume-state">shared</span>
+                </button>
+                <div class="settings-menu-group">Automation</div>
                 <button class="menu-item" id="m-pause"
                   title="Pause/resume the background automation loops">
                   <span>Automation loops</span>
@@ -202,11 +227,6 @@
                   title="gated: you approve each application · auto: applies by itself while you sleep · assisted: you finish each one in your own browser with the extension">
                   <span>Apply mode</span>
                   <span class="menu-state mono" id="m-mode-state">gated</span>
-                </button>
-                <button class="menu-item" id="m-headless"
-                  title="Show the Chrome windows while applying, or run headless (no GUI). Headless is faster but can't show a CAPTCHA/handoff window.">
-                  <span>Browser windows</span>
-                  <span class="menu-state mono" id="m-headless-state">visible</span>
                 </button>
                 <button class="menu-item" id="m-workday"
                   title="On a Workday posting with no saved login, sign in or create the account with the profile's email and the password below, then save that login.">
@@ -490,7 +510,7 @@
             </button>
             <button type="button" class="chip fj-opt" data-find-view="cosign" aria-pressed="false">
               <span class="fj-opt-name">Cosign network</span>
-              <span class="fj-opt-desc">Search ~70,000 open roles at once</span>
+              <span class="fj-opt-desc">Search the whole Cosign index at once</span>
               <span class="fj-opt-src">Cosign network · postings on Ashby, Greenhouse, Workday</span>
             </button>
             <button type="button" class="chip fj-opt" data-find-view="a16z" aria-pressed="false">
@@ -553,6 +573,86 @@
         </div>
       </div>
       <div id="rmodal-body" class="rmodal-body"></div>
+    </div>
+
+    <!-- Add a person, or replace this instance's résumé: one guided window. -->
+    <div id="uwiz" class="uwiz" role="dialog" aria-modal="true" aria-labelledby="uwiz-title" hidden>
+      <form class="uwiz-card" id="uwiz-form" novalidate>
+        <div class="uwiz-head">
+          <div>
+            <h2 id="uwiz-title">Add a person</h2>
+            <p class="uwiz-sub" id="uwiz-sub"></p>
+          </div>
+          <button type="button" id="uwiz-close" class="drawer-close" title="Close" aria-label="Close">✕</button>
+        </div>
+        <ol class="uwiz-steps" id="uwiz-steps">
+          <li data-step="1"><b>1</b> Who</li>
+          <li data-step="2"><b>2</b> Résumé</li>
+          <li data-step="3"><b>3</b> What they want</li>
+        </ol>
+
+        <section class="uwiz-step" data-step="1">
+          <label class="uwiz-label" for="uwiz-name">Their name</label>
+          <input type="text" id="uwiz-name" autocomplete="off" maxlength="31" placeholder="alex">
+          <p class="uwiz-hint">Just a short label for their board, like a first name.</p>
+          <label class="uwiz-label" for="uwiz-github">GitHub profile <span class="uwiz-opt">optional</span></label>
+          <input type="url" id="uwiz-github" autocomplete="off" placeholder="https://github.com/their-handle">
+          <p class="uwiz-hint">Their public projects help when a résumé is tuned to a job.</p>
+          <label class="uwiz-check" id="uwiz-adopt-row" hidden>
+            <input type="checkbox" id="uwiz-adopt">
+            <span>The board I am looking at is already theirs. Give it their name
+              instead of starting them an empty one.</span>
+          </label>
+        </section>
+
+        <section class="uwiz-step" data-step="2" hidden>
+          <div id="uwiz-drop" class="uwiz-drop" tabindex="0" role="button"
+            aria-label="Choose a résumé file">
+            <strong>Drop their résumé here, or click to choose</strong>
+            <span>A PDF is fine. LaTeX (.tex) works too.</span>
+          </div>
+          <input type="file" id="uwiz-file" accept=".pdf,.tex,application/pdf,text/x-tex" hidden>
+          <div id="uwiz-busy" class="uwiz-busy" hidden>
+            <span class="uwiz-spin" aria-hidden="true"></span>
+            <span id="uwiz-busy-text">Reading the résumé…</span>
+          </div>
+          <div id="uwiz-preview" class="uwiz-preview" hidden>
+            <p class="uwiz-warn" id="uwiz-warn" hidden>This was copied from the PDF
+              by a model. Every application is built from it, so check the names,
+              dates and numbers against the original before you continue.</p>
+            <iframe id="uwiz-frame" title="Résumé preview"></iframe>
+            <button type="button" class="btn btn-ghost" id="uwiz-refile">Use a different file</button>
+          </div>
+        </section>
+
+        <section class="uwiz-step" data-step="3" hidden>
+          <label class="uwiz-label" for="uwiz-titles">Job titles they want</label>
+          <input type="text" id="uwiz-titles" autocomplete="off"
+            placeholder="Software Engineer, Backend Engineer">
+          <p class="uwiz-hint">Separate with commas. Close variants are matched for you.</p>
+          <label class="uwiz-label" for="uwiz-locations">Where <span class="uwiz-opt">optional</span></label>
+          <input type="text" id="uwiz-locations" autocomplete="off"
+            placeholder="Seattle, New York, Remote (US)">
+          <label class="uwiz-check">
+            <input type="checkbox" id="uwiz-remote"> <span>Remote roles only</span>
+          </label>
+          <label class="uwiz-label" for="uwiz-score">How picky
+            <span class="uwiz-opt" id="uwiz-score-label"></span></label>
+          <input type="range" id="uwiz-score" min="1" max="10" step="1" value="7">
+          <label class="uwiz-label" for="uwiz-notes">Anything to rule out or insist on
+            <span class="uwiz-opt">optional</span></label>
+          <textarea id="uwiz-notes" rows="3"
+            placeholder="No roles that need a security clearance. Needs visa sponsorship."></textarea>
+          <p class="uwiz-hint">All of this can be changed later from their own board,
+            where they also pick the companies to watch.</p>
+        </section>
+
+        <div class="uwiz-foot">
+          <span class="uwiz-note" id="uwiz-note" role="status" aria-live="polite"></span>
+          <button type="button" class="btn" id="uwiz-back">Back</button>
+          <button type="submit" class="btn btn-primary" id="uwiz-next">Next</button>
+        </div>
+      </form>
     </div>
 
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>

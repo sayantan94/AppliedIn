@@ -20,6 +20,69 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 TREG_ENV_TOKEN = os.environ.get("TREG_TOKEN")
 load_dotenv()
 
+# What makes an instance THAT instance. An instance's own .env may change any
+# setting except these: they are how the instance was found in the first place,
+# and a file inside `.local-8788` that redirected its own directory or database
+# would point one instance at another's board.
+_IDENTITY_KEYS = frozenset({"APPLIEDIN_USER", "APPLIEDIN_WEB_PORT", "APPLIEDIN_LOCAL_DIR",
+                            "APPLIEDIN_REDIS_URL"})
+# What the last instance .env put in the environment, and what was there before,
+# so switching instances inside one process (the CLI does) takes it back out
+# rather than carrying one instance's settings into the next.
+_instance_env: dict[str, str | None] = {}
+
+
+def load_instance_env() -> list[str]:
+    """Layer `<local_dir>/.env` over the repository's `.env`. Returns the keys set.
+
+    The root `.env` is shared by every instance on the machine, which is right
+    for an API key and wrong for anything about a person: two instances run for
+    two people need two GitHub profiles, perhaps two models or apply modes. So
+    each instance may keep its own `.env` beside its board, and it wins.
+    """
+    from pathlib import Path
+
+    from dotenv import dotenv_values
+
+    for key, before in _instance_env.items():
+        if before is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = before
+    _instance_env.clear()
+
+    path = Path(os.environ.get("APPLIEDIN_LOCAL_DIR") or ".local") / ".env"
+    if not path.is_file():
+        return []
+    for key, value in dotenv_values(path).items():
+        if key in _IDENTITY_KEYS or value is None:
+            continue
+        _instance_env[key] = os.environ.get(key)
+        os.environ[key] = value
+    return sorted(_instance_env)
+
+
+load_instance_env()
+
+
+def shared_env() -> dict[str, str]:
+    """The environment as it was before THIS instance was selected.
+
+    For launching a different user's instance from inside a running one: the
+    child must not inherit whose instance this is, nor any setting this
+    instance's own .env put in place, or one person's GitHub profile or apply
+    mode would quietly become the next person's.
+    """
+    env = dict(os.environ)
+    for key, before in _instance_env.items():
+        if before is None:
+            env.pop(key, None)
+        else:
+            env[key] = before
+    for key in _IDENTITY_KEYS:
+        env.pop(key, None)
+    return env
+
 # This product runs on the owner's machine and says so. Any library that reads
 # this at import time gets the answer the product already gives: no phoning home.
 os.environ.setdefault("ANONYMIZED_TELEMETRY", "false")
@@ -60,6 +123,11 @@ class Settings(BaseSettings):
     #   cloud -> DynamoDB + SQS + S3
     mode: str = "local"  # local | cloud
 
+    # Whose instance this is (see core.users). Empty for a board from before
+    # users existed. Set by the CLI when it selects an instance; shown on the
+    # dashboard so two open tabs can be told apart.
+    user: str = ""
+
     # Local-mode backends
     redis_url: str = "redis://localhost:6379/0"
     local_dir: str = ".local"  # artifacts on disk
@@ -80,27 +148,15 @@ class Settings(BaseSettings):
     # Cloud mode reaches the same class of model through Bedrock.
     bedrock_model: str = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
 
-    # Structured-output model for the stages that read a page and must return
-    # parseable JSON. Orchestration models are set by orchestrator_model / the
-    # per-agent overrides.
-    browser_model: str = "gpt-5-mini"
     # Which Claude model drives the browser. Orchestration — discovery, scoring,
     # tailoring, the writer — stays on OpenAI; this is only the hands, and the
     # hands are the part that has to read a form nobody wrote a rule for.
-    chrome_model: str = "claude-sonnet-5"
-    # "chrome" is the only apply engine: the owner's own Chrome, driven by a
-    # `claude --chrome` subprocess (needs Claude Code + a direct Anthropic plan).
+    # There is no engine setting: the owner's own Chrome, through a
+    # `claude --chrome` subprocess, is the only way an application is filled.
     # The earlier headless engines were deleted — a driven browser has no history
     # and no sessions, so portals challenge it and a perfectly filled form still
-    # does not go out. This setting stays because it caps apply concurrency: one
-    # lane, since every apply shares the single real browser.
-    apply_engine: str = "chrome"
-    # ASSIST: when a CAPTCHA (or a human-only step) blocks an otherwise-filled
-    # form, keep the window open and wait for YOU to solve it and submit — the
-    # automation just detects the real confirmation. Never solves a CAPTCHA
-    # itself. Seconds to wait for the human before giving up.
-    assist_captcha: bool = True
-    assist_wait_seconds: int = 21600  # hold the human-handoff window ~6h — closing it releases
+    # does not go out.
+    chrome_model: str = "claude-sonnet-5"
 
     @property
     def llm_model(self) -> str:
@@ -142,14 +198,19 @@ class Settings(BaseSettings):
         }.get(agent, "")
         return override or self.orchestrator_model or self.litellm_model
 
-    # Guardrails
-    max_attempts: int = 2
-
     # Apply mode default (runtime-overridable from the dashboard — core.flags):
     # "gated" = approve each apply; "auto" = jobs scoring ≥ auto_min_score apply
     # themselves (find-and-apply while you sleep).
     apply_mode: str = "gated"
     auto_min_score: int = 8
+
+    # Whose GitHub the tailor reads for context. Empty means the `github:` line
+    # in config/preferences.yaml, which is tracked and ships with the repo's
+    # default. That file is public, and the profile it names is described to
+    # the tailor as the candidate's own work, so the person running this sets
+    # theirs privately here (APPLIEDIN_GITHUB in .env) instead of editing a
+    # tracked file — or inheriting someone else's projects on their résumé.
+    github: str = ""
 
     # Filesystem: where bundled config (watchlist/preferences) lives at runtime.
     config_dir: str = "config"
@@ -160,3 +221,29 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def base_resume_path():
+    """The résumé this instance tailors from.
+
+    `<local_dir>/resume/base.tex` when the instance has its own. One file used to
+    serve every instance, so two boards run for two people tailored from the
+    same person's résumé.
+
+    Only an UNNAMED instance falls back to the machine-wide `resume/base.tex`.
+    A named user never does: that file is somebody's résumé, and a new user who
+    has not uploaded theirs yet must get "no résumé" (and a refusal to tailor),
+    not applications built from another person's work history.
+    """
+    from pathlib import Path
+
+    s = get_settings()
+    own = Path(s.local_dir) / "resume" / "base.tex"
+    if own.is_file() or s.user:
+        return own
+    return Path(s.config_dir).parent / "resume" / "base.tex"
+
+
+def own_setting(key: str) -> bool:
+    """Whether this instance's OWN .env set `key`, as opposed to the shared one."""
+    return key in _instance_env
