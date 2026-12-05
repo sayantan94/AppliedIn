@@ -127,20 +127,30 @@ exactly what is missing. It runs in the background; `./appliedin status` and
 
 ### 4. Add yourself
 
-Open [http://127.0.0.1:8787](http://127.0.0.1:8787). This is the only address you
-need. It asks who is applying:
+Open [http://127.0.0.1:8787](http://127.0.0.1:8787). It is the only address you
+need, and the first thing it asks is who is applying.
 
-1. Type your name and press **Get started**. Your board opens at
-   `http://127.0.0.1:8787/u/<your-name>/`.
-2. **Drop your résumé.** A PDF is fine: it is transcribed into the LaTeX layout
-   AppliedIn tailors from, and you are shown the rendered page before it is
-   kept. Check it against the original, because every application is built from
-   it. A LaTeX `.tex` file works too.
-3. **Say what you are looking for**: job titles, locations, how picky the match
-   should be, and anything to rule out.
+![The AppliedIn home page asking who is applying, with a list of people and a field to add one](docs/screenshots/readme-home-v1.png)
 
-Your board starts paused, so nothing runs until you ask. Click **Tailor a role**,
-paste a public job URL, and click **Tailor resume**.
+Type your name and press **Get started**. Your board opens at
+`http://127.0.0.1:8787/u/<your-name>/` and asks for two things.
+
+**Your résumé.** Drop the PDF you already have. AppliedIn transcribes it into the
+LaTeX layout it tailors from and shows you the rendered page before anything is
+kept. Read it against the original: every application is built from this file. A
+LaTeX `.tex` file works too.
+
+![The setup window showing a rendered résumé preview with a button to accept it](docs/screenshots/readme-setup-resume-v1.png)
+
+**What you are looking for.** Job titles, where, how picky the match should be,
+and anything to rule out. You can change all of it later.
+
+![The setup window asking for job titles, locations, how picky to be and what to rule out](docs/screenshots/readme-setup-preferences-v1.png)
+
+### 5. Tailor your first role
+
+Your board starts **paused**, so nothing runs until you ask. Click **Tailor a
+role**, paste a public job URL, and click **Tailor resume**.
 
 The role will move through scoring and tailoring, then land in the **Tailored**
 lane. Open the card to inspect:
@@ -153,26 +163,26 @@ lane. Open the card to inspect:
 That is the smallest useful end-to-end test. No watchlist scan and no browser
 submission are needed.
 
-## Configure your job search
+## Use it for more than one person
 
-After the one-role flow works, configure discovery.
+AppliedIn is opened at one address, [http://127.0.0.1:8787](http://127.0.0.1:8787),
+however many people it runs for. The page there lists everyone and adds new
+people. Each person's board lives under their name:
 
-### Shipped defaults and your private copy
+```text
+http://127.0.0.1:8787/            who is applying: pick a person, or add one
+http://127.0.0.1:8787/u/alex/     alex's board
+http://127.0.0.1:8787/u/sam/      sam's board
+```
 
-Two files decide what AppliedIn looks for, and each exists in two places:
+Behind that address each person is a separate instance with their own directory
+and their own Redis database, so they have their own board, queue, résumé,
+preferences, companies, application identities, approved answers, saved logins
+and agent instructions. One person's board cannot see or dispatch another's
+applications, and several can run at once. A board that is not running starts
+when someone opens it. You never choose or remember a port.
 
-| | Shipped default (tracked in Git, public) | Your private copy (ignored by Git) |
-| --- | --- | --- |
-| Preferences | [`config/preferences.yaml`](config/preferences.yaml) | `.local/config/preferences.yaml` |
-| Companies | [`config/watchlist.yaml`](config/watchlist.yaml) | `.local/config/watchlist.yaml` |
-
-The shipped files are the repository's defaults. Your private copy, once it
-exists, is used **instead of** the shipped file. It replaces it whole rather than
-merging with it, so a private watchlist is the complete list for that instance.
-
-You rarely need to create the private copy yourself:
-
-- **Adding someone.** On the home page, type their name and press **Add**. Their
+**Adding someone.** On the home page, type their name and press **Add**. Their
 board opens and asks for the same two things it asked you: their résumé and what
 they are looking for. **+ Add user** at the top of any board does the same in one
 window, without leaving the board you are on.
@@ -180,6 +190,8 @@ window, without leaving the board you are on.
 **Switching.** Click the name in the top left of a board. Everyone is listed;
 click a person to go to their board. **Change this board's résumé** in the same
 list uses the same drop-and-preview step.
+
+![The list under the name in the top left of a board, showing each person and who you are on](docs/screenshots/readme-switch-person-v1.png)
 
 **A board from before this version.** If AppliedIn was already in use here, its
 history is in `.local/`. The home page offers it once: give it a name and it
@@ -246,10 +258,48 @@ APPLIEDIN_GITHUB=https://github.com/your-handle
 
 This one is read at startup, so restart the daemon after changing it.
 
+## Configure your job search
+
+After the one-role flow works, configure discovery.
+
+### Shipped defaults and your private copy
+
+Two files decide what AppliedIn looks for, and each exists in two places:
+
+| | Shipped default (tracked in Git, public) | Your private copy (ignored by Git) |
+| --- | --- | --- |
+| Preferences | [`config/preferences.yaml`](config/preferences.yaml) | `.local-<name>/config/preferences.yaml` |
+| Companies | [`config/watchlist.yaml`](config/watchlist.yaml) | `.local-<name>/config/watchlist.yaml` |
+
+The shipped files are the repository's defaults. Your private copy, once it
+exists, is used **instead of** the shipped file. It replaces it whole rather than
+merging with it, so a private watchlist is the complete list for that instance.
+
+You rarely need to create the private copy yourself:
+
+- **From the dashboard.** Saving **Job preferences** or adding a company writes
+  the private copy, starting from the shipped file the first time. The tracked
+  files are never modified.
+- **By hand.** Copy the shipped file and edit the copy:
+
+  ```bash
+  mkdir -p .local-alex/config
+  cp config/preferences.yaml .local-alex/config/preferences.yaml
+  cp config/watchlist.yaml   .local-alex/config/watchlist.yaml
+  ```
+
+Preferences are re-read for every job and the watchlist for every discovery run,
+so an edit applies without a restart. To go back to the shipped defaults, delete
+the private copy.
+
+Private copies are per person. Someone called `alex` keeps theirs under
+`.local-alex/config/`, so two people on one machine can search for different
+roles at different companies.
+
 ### Set your preferences
 
 Use **Job preferences** in the dashboard, or edit your private copy at
-`.local/config/preferences.yaml`:
+`.local-<name>/config/preferences.yaml`:
 
 - target titles and seniority;
 - skills or domains that raise the match;
@@ -273,16 +323,15 @@ agents receive it on new model requests or browser sessions. Already-running
 browser sessions keep their existing instructions. Structured job filters,
 approved facts and application safety checks still apply.
 
-Instructions are private to each user: `.local/steering.md` for the default
-board and `.local-<name>/steering.md` for a user. Saving one never copies its
-instructions to another.
+Instructions are private to each person, in `.local-<name>/steering.md`. Saving
+one person's never copies them to another.
 The editor preserves unsaved drafts across tabs and rejects stale saves if another
 window has changed the file.
 
 ### Choose companies
 
 Add a company from the dashboard, or edit your private copy at
-`.local/config/watchlist.yaml`. AppliedIn resolves common ATS providers such as Greenhouse, Lever,
+`.local-<name>/config/watchlist.yaml`. AppliedIn resolves common ATS providers such as Greenhouse, Lever,
 Ashby, and Workday, then falls back to a browser crawl for custom career sites.
 
 ![Company discovery picker showing a selected watchlist and the live agent activity feed](docs/screenshots/readme-discovery-light-v2.png)
@@ -373,7 +422,7 @@ Select a role to **Score & tailor** or **Apply**.
 ### Add job boards and companies
 
 - **Track a company** (used by **Fresh** and scheduled discovery): add it from the
-  dashboard or in your private `.local/config/watchlist.yaml`. Give the
+  dashboard or in your private `.local-<name>/config/watchlist.yaml`. Give the
   careers page and AppliedIn detects the job board:
 
   ```yaml
@@ -397,7 +446,7 @@ Select a role to **Score & tailor** or **Apply**.
 
 ## Add application facts
 
-AppliedIn keeps approved form answers in `.local/facts.md`. The file is created
+AppliedIn keeps approved form answers in `.local-<name>/facts.md`. The file is created
 after the app starts and is git-ignored.
 
 You can let the workflow ask for missing answers, or seed common facts yourself:
@@ -569,18 +618,19 @@ See [`.env.example`](.env.example) for the full list.
 ## Privacy and data
 
 AppliedIn has no hosted application backend in local mode. Runtime state is kept
-under `.local/`:
+under `.local-<name>/`:
 
 ```text
-.local/config/        your private preferences and watchlist
-.local/facts.md       approved answers
-.local/profiles.yaml  application identities
-.local/secrets.json   saved portal credentials
-.local/artifacts/     tailored resumes and screenshots
-.local/daemon.log     local activity log
+.local-<name>/resume/        your résumé
+.local-<name>/config/        your private preferences and watchlist
+.local-<name>/facts.md       approved answers
+.local-<name>/profiles.yaml  application identities
+.local-<name>/secrets.json   saved portal credentials
+.local-<name>/artifacts/     tailored resumes and screenshots
+.local-<name>/daemon.log     local activity log
 ```
 
-`.local/`, `.env`, `resume/base.tex`, and generated resume PDFs are ignored by
+Every `.local-<name>/` directory, `users.local.yaml`, `.env` and generated resume PDFs are ignored by
 Git.
 
 Local-first does not mean no data leaves your computer. Resume content, job
@@ -594,9 +644,14 @@ information.
 ### The dashboard does not open
 
 ```bash
-./appliedin status
-./appliedin logs
+./appliedin status               # is the address up, and whose board is running
+./appliedin logs --user alex     # one person's board
 ```
+
+If `http://127.0.0.1:8787` itself does not load, run `./appliedin start` again: it
+says so when another program is holding the port. If the home page loads but a
+board does not, open it from the home page and give it a minute; a board starts
+when it is first opened.
 
 If the log shows a Redis connection error:
 
@@ -607,11 +662,15 @@ brew services restart redis  # macOS
 
 ### The resume does not compile
 
+The setup window tells you when a résumé does not compile and keeps nothing. For
+a LaTeX file, check it on its own:
+
 ```bash
-tectonic resume/base.tex
+tectonic your-resume.tex
 ```
 
-Fix the first LaTeX error and make the file self-contained. AppliedIn can also
+Fix the first LaTeX error and make the file self-contained (no external `\input`,
+image, font or style files). AppliedIn can also
 use `pdflatex` when it is installed.
 
 ### A role stays in `found`
@@ -638,7 +697,7 @@ reports a connected integration.
 
 - Start with one known public job URL using **Tailor a role**.
 - Select one company and inspect `./appliedin logs`.
-- Check the company's `careers_url` in your watchlist (`.local/config/watchlist.yaml`
+- Check the company's `careers_url` in your watchlist (`.local-<name>/config/watchlist.yaml`
   if you have a private copy, otherwise `config/watchlist.yaml`).
 - Make sure your title and location filters are not too narrow.
 
