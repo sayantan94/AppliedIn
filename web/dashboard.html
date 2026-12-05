@@ -44,14 +44,26 @@
               <span class="brand-name">AppliedIn</span>
               <span class="brand-sub mono" id="env-pill">demo</span>
             </div>
-            <button id="btn-users" class="btn users-btn" type="button"
+            <div class="userpop-wrap">
+            <button id="btn-users" class="btn users-btn" type="button" aria-haspopup="true" aria-expanded="false"
               title="Users: each person has their own instance, with their own résumé, preferences, companies and board">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
                 stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
                 <circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c1.2-4 4-6 7.5-6s6.3 2 7.5 6"/>
               </svg>
               <span id="btn-users-label">Users</span>
+              <span class="users-caret" aria-hidden="true">▾</span>
             </button>
+            <div id="userpop" class="userpop" role="dialog" aria-label="Switch board" hidden>
+              <div class="userpop-t">Boards</div>
+              <ul class="userpop-list" id="userpop-list"></ul>
+              <div class="userpop-foot">
+                <button type="button" class="userpop-act" id="userpop-add">+ Add a person</button>
+                <button type="button" class="userpop-act" id="userpop-resume">Change this board's résumé
+                  <span class="userpop-state" id="userpop-resume-state"></span></button>
+              </div>
+            </div>
+            </div>
             <button id="btn-add-user" class="btn btn-primary users-add" type="button"
               title="Add a person. They get a separate instance of their own.">+ Add user</button>
             <span id="paused-pill" class="paused-pill mono" hidden>⏸ paused</span>
@@ -203,20 +215,6 @@
               </button>
               <div id="menu" class="menu" hidden>
                 <div class="settings-menu-title">Settings</div>
-                <div class="settings-menu-group">Users</div>
-                <div class="menu-field" id="m-users">
-                  <div class="menu-field-note mono" id="m-users-current">No user — this is the default instance</div>
-                  <ul class="wd-accounts" id="m-users-list"></ul>
-                </div>
-                <button class="menu-item menu-item-strong" id="m-user-add"
-                  title="Each user is a separate instance with their own résumé, preferences, companies, answers and board.">
-                  <span>Add a user…</span>
-                </button>
-                <button class="menu-item" id="m-resume-replace"
-                  title="Upload a new résumé (PDF or LaTeX) for the instance you are looking at. You see it before it is saved.">
-                  <span>Replace résumé…</span>
-                  <span class="menu-state mono" id="m-resume-state">shared</span>
-                </button>
                 <div class="settings-menu-group">Automation</div>
                 <button class="menu-item" id="m-pause"
                   title="Pause/resume the background automation loops">
@@ -653,6 +651,17 @@
           <button type="submit" class="btn btn-primary" id="uwiz-next">Next</button>
         </div>
       </form>
+    </div>
+
+    <!-- Shown while this tab moves to another person's board. -->
+    <div id="switching" class="switching" role="status" aria-live="polite" hidden>
+      <div class="switching-card">
+        <span class="uwiz-spin" aria-hidden="true"></span>
+        <div>
+          <strong id="switching-title">Switching…</strong>
+          <p id="switching-sub"></p>
+        </div>
+      </div>
     </div>
 
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>

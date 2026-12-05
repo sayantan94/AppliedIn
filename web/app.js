@@ -843,9 +843,16 @@ function renderScanResults() {
           ? `${c.found} postings returned by the reader. Existing jobs are not added twice.`
           : "This older scan did not record how many postings were read.");
         if (!newJobs && c.note) result = c.note;
-        return `<li class="sr-row" title="${esc(explanation)}">`
+        // The number that matters (new jobs) leads and is the only bold thing
+        // in the row; how many postings matched is context, said quietly.
+        const matched = c.version === 2 && c.relevant > 0 ? c.relevant : 0;
+        const cell = newJobs
+          ? `<span class="sr-got"><b>${newJobs}</b> new`
+            + (matched > newJobs ? `<span class="sr-of"> of ${matched} matched</span>` : "") + `</span>`
+          : `<span class="sr-none">${esc(result)}</span>`;
+        return `<li class="sr-row${c.note && !newJobs ? " sr-row-note" : ""}" title="${esc(explanation)}">`
           + `<span class="sr-co" title="${esc(c.company)}">${esc(c.company)}</span>`
-          + `<span class="${newJobs ? "sr-got" : "sr-none"}">${esc(result)}</span>`
+          + cell
           + `<span class="sr-t mono">${scanTook(c.seconds)}</span></li>`;
       }).join("") + `</ol>`;
   setHtmlOnce(host, html);
@@ -4368,24 +4375,27 @@ function renderUsers() {
   // The header button names whose instance this is, or how many people exist.
   const n = (d.users || []).length;
   $("#btn-users-label").textContent = d.current || (n ? `Users · ${n}` : "Users");
-  $("#m-users-current").textContent = d.current
-    ? `Switch between boards. Each person's is separate.` : "You are on the default board, which has no name.";
-  $("#m-resume-state").textContent = d.resume && d.resume.own ? "own"
-    : d.resume && d.resume.present ? "shared" : "missing";
-  // Naming this board is only on offer while it has no name.
-  // Every board there is, the one in front of you marked, each of the others
+  $("#userpop-resume-state").textContent = d.resume && d.resume.own ? ""
+    : d.resume && d.resume.present ? "using the shared one" : "none yet";
+  // Every board there is, the one in front of you ticked, each of the others
   // one press away. The unnamed default board is listed too, so there is
   // always a way back to it.
   const rows = (d.users || []).map((u) => ({ ...u, key: u.name, label: u.name }));
   if (d.default) rows.unshift({ ...d.default, key: "default", label: "Default board" });
-  $("#m-users-list").innerHTML = rows.map((u) => `<li class="${u.current ? "user-here" : ""}">
-    <span class="wd-host">${esc(u.label)}${u.current ? ` <em class="user-here-tag">you are here</em>` : ""}</span>
-    ${u.current ? "" : `<span class="menu-field-row">
-      <span class="wd-meta mono">${u.running ? "running" : "not running"}</span>
-      ${u.running ? `<button type="button" class="btn btn-ghost" data-user-stop="${esc(u.key)}">Stop</button>` : ""}
-      <button type="button" class="btn btn-primary" data-user-open="${esc(u.key)}">Switch</button>
-    </span>`}
-  </li>`).join("");
+  $("#userpop-list").innerHTML = rows.map((u) => {
+    const initial = esc((u.key === "default" ? "•" : u.label[0] || "?").toUpperCase());
+    const sub = u.current ? "You are here" : u.running ? "Running" : "Not running";
+    const body = `<span class="userpop-av" aria-hidden="true">${initial}</span>
+      <span class="userpop-who"><b>${esc(u.label)}</b><small>${sub}</small></span>`;
+    return u.current
+      ? `<li class="userpop-row here">${body}<span class="userpop-tick" aria-hidden="true">✓</span></li>`
+      : `<li class="userpop-row">
+          <button type="button" class="userpop-go" data-user-open="${esc(u.key)}"
+            title="Switch to ${esc(u.label)}">${body}<span class="userpop-arrow" aria-hidden="true">→</span></button>
+          ${u.running ? `<button type="button" class="userpop-stop" data-user-stop="${esc(u.key)}"
+            title="Stop this board">Stop</button>` : ""}
+        </li>`;
+  }).join("");
 }
 function readTextFile(file) {
   return new Promise((resolve, reject) => {
@@ -4590,16 +4600,21 @@ async function wizSubmit(e) {
 }
 // Switching is this tab going to the other board, started first if it is not
 // running. Each board is its own page, so nothing here follows you across.
-async function openUser(name, btn) {
+async function openUser(name) {
   if (demoGuard()) return;
-  const who = name === "default" ? "the default board" : `${name}'s board`;
-  btn.disabled = true;
-  btn.textContent = "Starting…";
-  toast(`Switching to ${who}. If it has to start, this can take a few minutes.`);
+  const row = name === "default" ? null : (state.users.users || []).find((u) => u.name === name);
+  const running = name === "default" ? state.users.default?.running : row?.running;
+  const who = name === "default" ? "the default board" : name;
+  // The whole page says what is happening: this tab is about to leave, and a
+  // board that has to start can take minutes. A toast in the corner did not
+  // explain a page that then sat still.
+  $("#userpop").hidden = true;
+  $("#switching-title").textContent = `Switching to ${who}`;
+  $("#switching-sub").textContent = running ? "Opening their board…"
+    : "Their board is not running, so it is starting first. This can take a few minutes.";
+  $("#switching").hidden = false;
   const r = await post(`/users/${encodeURIComponent(name)}/start`);
-  btn.disabled = false;
-  btn.textContent = "Switch";
-  if (!took(r)) return;
+  if (!took(r)) { $("#switching").hidden = true; return; }
   window.location.href = r.dashboard;
 }
 async function stopUser(name) {
@@ -6947,36 +6962,36 @@ function wire() {
 
   // settings menu
   const menu = $("#menu"), menuBtn = $("#menu-btn");
-  // The menu hangs under whichever button opened it: the settings button on
-  // the right, or the user buttons on the left.
-  const anchorMenu = (btn) => {
-    menu.classList.toggle("menu-at-user", !!btn);
-    if (!btn) { menu.style.left = menu.style.top = ""; return; }
-    const r = btn.getBoundingClientRect();
-    menu.style.left = `${Math.max(8, r.left)}px`;
-    menu.style.top = `${r.bottom + 8}px`;
-  };
+  const closePopLater = () => { $("#userpop").hidden = true; };
   const closeMenu = () => { menu.hidden = true; menuBtn.setAttribute("aria-expanded", "false"); };
   menuBtn.addEventListener("click", (e) => {
     e.stopPropagation();
-    anchorMenu(null);
     menu.hidden = !menu.hidden;
     menuBtn.setAttribute("aria-expanded", String(!menu.hidden));
-    if (!menu.hidden) { loadWorkday(); loadUsers(); }
+    if (!menu.hidden) { closePopLater(); loadWorkday(); }
   });
-  // The header buttons open the same menu, at the Users section.
-  const openUsers = () => {
-    anchorMenu($("#btn-users"));
-    menu.hidden = false;
-    menuBtn.setAttribute("aria-expanded", "true");
-    loadWorkday();
-    loadUsers();
-    menu.scrollTop = 0;
-  };
-  $("#btn-users").addEventListener("click", (e) => { e.stopPropagation(); openUsers(); });
-  $("#btn-add-user").addEventListener("click", (e) => { e.stopPropagation(); openWizard("add"); });
-  $("#m-user-add").addEventListener("click", (e) => { e.stopPropagation(); openWizard("add"); });
-  $("#m-resume-replace").addEventListener("click", (e) => { e.stopPropagation(); openWizard("resume"); });
+  // The board switcher: its own small list under the name in the top left.
+  const pop = $("#userpop"), popBtn = $("#btn-users");
+  const closePop = () => { pop.hidden = true; popBtn.setAttribute("aria-expanded", "false"); };
+  popBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeMenu();
+    pop.hidden = !pop.hidden;
+    popBtn.setAttribute("aria-expanded", String(!pop.hidden));
+    if (!pop.hidden) loadUsers();
+  });
+  pop.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const open = e.target.closest("[data-user-open]");
+    const halt = e.target.closest("[data-user-stop]");
+    if (open) openUser(open.dataset.userOpen);
+    else if (halt) stopUser(halt.dataset.userStop);
+  });
+  pop.addEventListener("keydown", (e) => { if (e.key === "Escape") { closePop(); popBtn.focus(); } });
+  document.addEventListener("click", closePop);
+  $("#btn-add-user").addEventListener("click", (e) => { e.stopPropagation(); closePop(); openWizard("add"); });
+  $("#userpop-add").addEventListener("click", () => { closePop(); openWizard("add"); });
+  $("#userpop-resume").addEventListener("click", () => { closePop(); openWizard("resume"); });
   // The guided window.
   $("#uwiz-form").addEventListener("submit", wizSubmit);
   $("#uwiz-close").addEventListener("click", closeWizard);
@@ -7003,12 +7018,6 @@ function wire() {
   });
   $("#uwiz-refile").addEventListener("click", () => {
     wiz.tex = ""; wizResumeView("drop"); wizRender(); pick.click();
-  });
-  $("#m-users-list").addEventListener("click", (e) => {
-    const open = e.target.closest("[data-user-open]");
-    const halt = e.target.closest("[data-user-stop]");
-    if (open) openUser(open.dataset.userOpen, open);
-    else if (halt) stopUser(halt.dataset.userStop);
   });
   document.addEventListener("click", (e) => {
     if (!menu.hidden && !e.target.closest(".menu-wrap")) closeMenu();

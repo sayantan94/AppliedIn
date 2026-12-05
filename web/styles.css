@@ -712,13 +712,6 @@ button:disabled { cursor: default; }
   padding: 8px;
   z-index: 60;
 }
-/* Opened from the user buttons in the top left: pinned under them. */
-.menu.menu-at-user {
-  position: fixed;
-  right: auto;
-  max-height: calc(100vh - 80px);
-  overflow-y: auto;
-}
 .menu-t {
   font-size: 11px;
   font-weight: 600;
@@ -3954,28 +3947,35 @@ a.po-t:hover { color: var(--fg); text-decoration: underline; }
 .sr-list {
   list-style: none; margin: 0; padding: 0 8px 0 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-  column-gap: 28px;
-  max-height: 112px; overflow-y: auto;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  column-gap: 36px;
+  max-height: 124px; overflow-y: auto;
 }
-/* Name, then its result right beside it, then the time at the cell's far
-   edge. The result hugs the name so the pairing reads at a glance even when
-   only a few cells are filled; a long name truncates rather than pushing. */
+/* One line per company, never two: the name takes the room that is left, the
+   result and the time keep their own width and line up down each column. */
 .sr-row {
   display: grid;
-  grid-template-columns: minmax(0, max-content) max-content minmax(12px, 1fr);
-  gap: 10px; align-items: baseline; font-size: 12px; padding: 2px 0;
+  grid-template-columns: minmax(0, 1fr) auto 52px;
+  gap: 12px; align-items: baseline; font-size: 12.5px; padding: 3px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  white-space: nowrap;
 }
 .sr-row .sr-t { justify-self: end; }
-.sr-co { color: var(--text-default); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sr-got { color: var(--scan); font-weight: 600; white-space: nowrap; }
+.sr-co {
+  color: var(--text-default); font-weight: 500;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.sr-co::first-letter { text-transform: uppercase; }
+.sr-got { color: var(--scan); }
+.sr-got b { font-weight: 700; }
+.sr-of { color: var(--text-subtle); }
 /* Nothing new is a RESULT, so it is stated rather than left blank: a company
    that found nothing differs from one the sweep has not reached. */
 .sr-none {
-  color: var(--faint); white-space: nowrap;
-  overflow: hidden; text-overflow: ellipsis; max-width: 180px;
+  color: var(--faint);
+  overflow: hidden; text-overflow: ellipsis; max-width: 170px;
 }
-.sr-t { color: var(--text-subtle); font-size: 11px; }
+.sr-t { color: var(--text-subtle); font-size: 11px; white-space: nowrap; }
 
 .rt {
   container-type: inline-size;
@@ -4743,16 +4743,125 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .uwiz-foot .btn[hidden] { display: none; }
 .uwiz-foot .btn:disabled { opacity: 0.55; cursor: default; }
 
-/* the board switcher in the Users panel */
-#m-users-list li { gap: 5px; padding: 8px 0; font-size: 13px; }
-#m-users-list .wd-host { font-weight: 600; }
-#m-users-list .menu-field-row .wd-meta { flex: 1; }
-#m-users-list .btn { padding: 4px 10px; font-size: 12px; }
-.user-here-tag {
-  font-style: normal;
-  font-weight: 500;
-  font-size: 11px;
-  color: var(--scan);
-  margin-left: 6px;
+/* ─── The board switcher: a small list under the name in the top left ──── */
+.userpop-wrap { position: relative; }
+.users-caret { font-size: 10px; color: var(--muted); margin-left: 1px; }
+.userpop {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 8px);
+  width: 290px;
+  z-index: 60;
+  background: var(--panel-solid);
+  border: 1px solid var(--border-2);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-2);
+  padding: 6px;
 }
-.menu.menu-at-user { width: 300px; }
+.userpop[hidden] { display: none; }
+.userpop-t {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 8px 10px 6px;
+}
+.userpop-list { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow-y: auto; }
+.userpop-row { display: flex; align-items: center; gap: 4px; border-radius: var(--r-md); }
+.userpop-row.here { padding: 8px 10px; gap: 10px; background: color-mix(in srgb, var(--scan) 9%, transparent); }
+.userpop-go {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.userpop-go:hover, .userpop-go:focus-visible { background: var(--card-2); outline: none; }
+.userpop-av {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 12.5px;
+  font-weight: 700;
+  background: var(--card-2);
+  border: 1px solid var(--border-2);
+  color: var(--fg);
+}
+.userpop-row.here .userpop-av { background: var(--scan); color: var(--scan-ink); border-color: var(--scan); }
+.userpop-who { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.userpop-who b { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.userpop-who small { font-size: 11.5px; color: var(--muted); }
+.userpop-tick { color: var(--scan); font-weight: 700; }
+.userpop-arrow { color: var(--muted); opacity: 0; transition: opacity 0.12s ease; }
+.userpop-go:hover .userpop-arrow, .userpop-go:focus-visible .userpop-arrow { opacity: 1; }
+.userpop-stop {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+.userpop-stop:hover { color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, transparent); }
+.userpop-foot { border-top: 1px solid var(--border); margin-top: 6px; padding-top: 6px; display: grid; }
+.userpop-act {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  cursor: pointer;
+}
+.userpop-act:hover, .userpop-act:focus-visible { background: var(--card-2); outline: none; }
+.userpop-state { color: var(--muted); font-size: 11.5px; }
+
+/* The page while this tab moves to another board. */
+.switching {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: color-mix(in srgb, var(--bg, #0b0f0d) 82%, transparent);
+  backdrop-filter: blur(3px);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.switching[hidden] { display: none; }
+.switching-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: 420px;
+  background: var(--panel-solid);
+  border: 1px solid var(--border-2);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-2);
+  padding: 18px 22px;
+}
+.switching-card strong { font-size: 15px; }
+.switching-card p { margin: 3px 0 0; font-size: 12.5px; color: var(--muted); }
+.switching-card .uwiz-spin { flex: none; width: 20px; height: 20px; }
+/* A company that failed: its name stays whole and the reason gives way. */
+.sr-row.sr-row-note { grid-template-columns: max-content minmax(0, 1fr) 52px; }
+.sr-row.sr-row-note .sr-none { max-width: none; }
