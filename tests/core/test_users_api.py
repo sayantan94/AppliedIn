@@ -222,10 +222,12 @@ def test_the_default_board_is_started_by_its_port_not_by_a_name(monkeypatch, tmp
     assert seen["cmd"][-2:] == ["--port", "8787"] and "--user" not in seen["cmd"]
 
 
-def test_setting_up_your_profile_names_this_board_and_keeps_what_it_had(api):
+def test_setting_up_your_profile_names_this_board_and_keeps_what_it_had(api, monkeypatch):
     """The first-run window: the board in front of you gets a name, the résumé
     and preferences given, and stays where it is."""
     routes, started, tmp = api
+    # A board served on its own port, as they all were before the gateway.
+    monkeypatch.setenv("APPLIEDIN_GATEWAY_PORT", "9999")
     (tmp / ".local" / "facts.md").write_text("answers from before")
     got = routes[("/users", "POST")]({
         "name": "Sam", "adopt_current": True, "resume_tex": GOOD,

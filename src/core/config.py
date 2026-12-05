@@ -25,7 +25,7 @@ load_dotenv()
 # and a file inside `.local-8788` that redirected its own directory or database
 # would point one instance at another's board.
 _IDENTITY_KEYS = frozenset({"APPLIEDIN_USER", "APPLIEDIN_WEB_PORT", "APPLIEDIN_LOCAL_DIR",
-                            "APPLIEDIN_REDIS_URL"})
+                            "APPLIEDIN_REDIS_URL", "APPLIEDIN_BASE_PATH"})
 # What the last instance .env put in the environment, and what was there before,
 # so switching instances inside one process (the CLI does) takes it back out
 # rather than carrying one instance's settings into the next.
@@ -127,6 +127,14 @@ class Settings(BaseSettings):
     # users existed. Set by the CLI when it selects an instance; shown on the
     # dashboard so two open tabs can be told apart.
     user: str = ""
+    # Where this instance is reached from the outside. AppliedIn is opened at
+    # ONE address (the gateway, `core.gateway`); each user's board is a path
+    # under it, `/u/<name>`, and this is that path. Every link the server
+    # hands the dashboard is written under it. Empty for a board that is
+    # served on its own port, as all of them were before users existed.
+    base_path: str = ""
+    # The one port people open. A user's own port is internal.
+    gateway_port: int = 8787
 
     # Local-mode backends
     redis_url: str = "redis://localhost:6379/0"

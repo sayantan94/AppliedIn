@@ -238,7 +238,10 @@ def _to_ui(row: dict, artifacts) -> dict:
         # already rendered for a URL it has already seen, and the owner read the
         # previous résumé after re-tailoring one.
         v = artifacts.version(k)
-        return f"/artifact/{quote(k, safe='/')}" + (f"?v={v}" if v else "")
+        # Under this board's own path, so the link works from the one address
+        # everyone opens as well as from this board's own port.
+        base = get_settings().base_path
+        return f"{base}/artifact/{quote(k, safe='/')}" + (f"?v={v}" if v else "")
 
     events = row.get("events") or []
     return {
@@ -515,7 +518,12 @@ def create_app() -> FastAPI:
     @app.get("/config.js")
     def config_js():
         # Live config: same-origin API, real data (not demo). Overrides web/config.js.
-        return Response('window.APPLIEDIN_CONFIG = {demo:false, env:"local", apiUrl:""};\n',
+        # apiUrl is this board's path under the one address, so every request
+        # the dashboard makes names whose board it is for.
+        import json as _json
+
+        return Response('window.APPLIEDIN_CONFIG = {demo:false, env:"local", apiUrl:'
+                        + _json.dumps(settings.base_path) + '};\n',
                         media_type="application/javascript")
 
     @app.get("/applications")
@@ -2733,7 +2741,7 @@ def create_app() -> FastAPI:
                     "dashboard": f"http://127.0.0.1:{_users.DEFAULT_PORT}"}),
                 "users": [{"name": u.name, "current": u.name == current,
                            "running": u.name == current or _users.is_running(u),
-                           "dashboard": f"http://127.0.0.1:{u.port}",
+                           "dashboard": _users.dashboard_url(u),
                            "own_resume": _users.has_own_resume(u)}
                           for u in _users.all_users()]}
 
@@ -2783,7 +2791,7 @@ def create_app() -> FastAPI:
             own = Path(who.local_dir) / "config" / "preferences.yaml"
             own.parent.mkdir(parents=True, exist_ok=True)
             own.write_text(_render_preferences_yaml(prefs))
-        return {"ok": True, "user": who.name, "dashboard": f"http://127.0.0.1:{who.port}"}
+        return {"ok": True, "user": who.name, "dashboard": _users.dashboard_url(who)}
 
     @app.post("/resume/draft")
     def draft_resume(body: dict):
@@ -2821,7 +2829,7 @@ def create_app() -> FastAPI:
         who = _users.resolve(name)
         if who is None:
             return {"ok": False, "error": f"There is no user called {name!r}."}
-        dashboard = f"http://127.0.0.1:{who.port}"
+        dashboard = _users.dashboard_url(who)
         if who.name == _current_user() or _users.is_running(who):
             return {"ok": True, "user": who.name, "dashboard": dashboard, "already": True}
         try:
@@ -3172,10 +3180,37 @@ def _recover_stuck(settings) -> None:  # noqa: ANN001
         logging.getLogger("server").exception("orphan recovery failed")
 
 
+class StripPrefix:
+    """Serve the same app at `/` and at this board's path (`/u/<name>`).
+
+    The gateway forwards requests as they arrived, path and all, and every link
+    this server writes is under that path. Stripping it here, rather than in
+    the gateway, means those links also work when this board's own port is
+    opened directly: there is one set of URLs, not one per way in.
+    """
+
+    def __init__(self, app, prefix: str) -> None:  # noqa: ANN001
+        self.app, self.prefix = app, prefix.rstrip("/")
+
+    async def __call__(self, scope, receive, send) -> None:  # noqa: ANN001
+        if self.prefix and scope["type"] in ("http", "websocket"):
+            path = scope.get("path", "")
+            if path == self.prefix or path.startswith(self.prefix + "/"):
+                scope = dict(scope)
+                scope["path"] = path[len(self.prefix):] or "/"
+                raw = scope.get("raw_path")
+                if raw:
+                    cut = self.prefix.encode()
+                    if raw.startswith(cut):
+                        scope["raw_path"] = raw[len(cut):] or b"/"
+        await self.app(scope, receive, send)
+
+
 def serve(host: str = "127.0.0.1", port: int = 8787) -> None:
     import uvicorn
 
-    uvicorn.run(create_app(), host=host, port=port, log_level="warning")
+    app = StripPrefix(create_app(), get_settings().base_path)
+    uvicorn.run(app, host=host, port=port, log_level="warning")
 
 
 if __name__ == "__main__":

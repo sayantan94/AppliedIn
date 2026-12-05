@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AppliedIn</title>
+  <link rel="stylesheet" href="/home.css">
+  <script>
+    // The same choice the boards use, read before the page paints: light
+    // unless dark was chosen.
+    try { document.documentElement.dataset.theme =
+      localStorage.getItem("appliedin.theme") === "dark" ? "dark" : "light"; }
+    catch { document.documentElement.dataset.theme = "light"; }
+  </script>
+</head>
+<body>
+  <button type="button" class="theme" id="theme" aria-label="Switch between light and dark">
+    <span id="theme-label">Dark</span>
+  </button>
+  <main class="home">
+    <header class="home-head">
+      <svg viewBox="0 0 48 48" width="44" height="44" fill="none" role="img" aria-label="AppliedIn">
+        <rect class="lg-badge" x="2" y="2" width="44" height="44" rx="13" />
+        <g class="lg-mark"><path d="M11.5 37 L24 11 L36.5 37" /><path d="M17 27 L21.5 31.5 L31.5 20" /></g>
+      </svg>
+      <h1 id="home-title">Who is applying?</h1>
+      <p id="home-sub">Each person has their own board, résumé, preferences and saved answers.</p>
+    </header>
+
+    <ul class="people" id="people" aria-label="People"></ul>
+
+    <section class="claim" id="claim" hidden>
+      <p><strong>There is a board from before people were added.</strong>
+        It still has its history. Give it a name to keep using it.</p>
+      <form id="claim-form" class="add-row">
+        <input type="text" id="claim-name" maxlength="31" autocomplete="off"
+          placeholder="Whose is it?" aria-label="Name for the earlier board">
+        <button type="submit" class="btn">Keep it under this name</button>
+      </form>
+    </section>
+
+    <form id="add-form" class="add">
+      <label for="add-name" id="add-label">Add a person</label>
+      <div class="add-row">
+        <input type="text" id="add-name" maxlength="31" autocomplete="off"
+          placeholder="Their name, for example alex">
+        <button type="submit" class="btn btn-primary" id="add-go">Add</button>
+      </div>
+      <p class="note" id="note" role="status" aria-live="polite"></p>
+    </form>
+  </main>
+  <script src="/home.js"></script>
+</body>
+</html>

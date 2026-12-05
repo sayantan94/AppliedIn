@@ -4383,18 +4383,21 @@ function renderUsers() {
     sessionStorage.setItem("appliedin.profilePrompted", "1");
     openWizard("first");
   }
+  // Just added from the home page: the board has a name and nothing else.
+  if (d.current && new URLSearchParams(location.search).get("setup") === "1"
+      && $("#uwiz").hidden && !wiz.setupShown) {
+    wiz.setupShown = true;
+    openWizard("setup");
+  }
   $("#userpop-first").hidden = !!d.current;
   $("#userpop-resume-state").textContent = d.resume && d.resume.own ? ""
     : d.resume && d.resume.present ? "using the shared one" : "none yet";
-  // Every board there is, the one in front of you ticked, each of the others
-  // one press away. The unnamed default board is listed too, so there is
-  // always a way back to it.
+  // Every person there is, the one in front of you ticked, each of the others
+  // one press away.
   const rows = (d.users || []).map((u) => ({ ...u, key: u.name, label: u.name }));
-  if (d.default) rows.unshift({ ...d.default, key: "default", label: "Unnamed board" });
   $("#userpop-list").innerHTML = rows.map((u) => {
-    const initial = esc((u.key === "default" ? "•" : u.label[0] || "?").toUpperCase());
-    const sub = u.current ? (u.key === "default" ? "You are here · not set up yet" : "You are here")
-      : u.running ? "Running" : "Not running";
+    const initial = esc((u.label[0] || "?").toUpperCase());
+    const sub = u.current ? "You are here" : u.running ? "Running" : "Starts when you open it";
     const body = `<span class="userpop-av" aria-hidden="true">${initial}</span>
       <span class="userpop-who"><b>${esc(u.label)}</b><small>${sub}</small></span>`;
     return u.current
@@ -4441,12 +4444,28 @@ function wizResumeView(view) {            // "drop" | "busy" | "preview"
 function wizRender() {
   // "first" is the same three steps for the board in front of you: it has no
   // name yet, and this is where it gets one.
-  const first = wiz.mode === "first";
+  // "setup" is steps two and three for a board that already has its name
+  // (it was just added from the home page) and nothing else yet.
+  const setup = wiz.mode === "setup";
+  const first = wiz.mode === "first" || setup;
   const add = wiz.mode === "add" || first;
   const adopt = !first && add && $("#uwiz-adopt").checked;
-  $("#uwiz-title").textContent = first ? "Set up your profile"
+  $("#uwiz-steps").firstElementChild.hidden = setup;
+  // Numbered from one whichever steps are shown, and worded for whoever it is.
+  [...$("#uwiz-steps").children].filter((li) => !li.hidden).forEach((li, i) => {
+    li.querySelector("b").textContent = i + 1;
+  });
+  $("#uwiz-steps").lastElementChild.lastChild.textContent = first ? " What you want" : " What they want";
+  $("#uwiz-name-hint").textContent = first ? "Just a short label for your board, like a first name."
+    : "Just a short label for their board, like a first name.";
+  $("#uwiz-github-hint").textContent = first ? "Your public projects help when a résumé is tuned to a job."
+    : "Their public projects help when a résumé is tuned to a job.";
+  $("#uwiz-title").textContent = setup ? `Welcome, ${(state.users || {}).current || ""}`
+    : first ? "Set up your profile"
     : add ? "Add a person" : "Replace the résumé";
-  $("#uwiz-sub").textContent = first
+  $("#uwiz-sub").textContent = setup
+    ? "Two things and your board is ready: your résumé, and what you are looking for."
+    : first
     ? "Tell this board who it is working for. Your résumé, preferences and saved answers are kept under your name, separate from anyone you add later."
     : add
       ? "They get their own board, résumé, preferences and saved answers. Nothing is shared with anyone else."
@@ -4467,7 +4486,7 @@ function wizRender() {
     sec.hidden = Number(sec.dataset.step) !== wiz.step;
   }
   $("#uwiz-form").classList.toggle("wide", wiz.step === 2 && !!wiz.tex);
-  $("#uwiz-back").hidden = !add || wiz.step === 1;
+  $("#uwiz-back").hidden = !add || wiz.step === 1 || (setup && wiz.step === 2);
   const next = $("#uwiz-next");
   next.disabled = wiz.busy || (!add && !wiz.tex);
   next.textContent = !add ? "Save this résumé"
@@ -4478,16 +4497,17 @@ function wizRender() {
 function openWizard(mode) {
   if (demoGuard()) return;
   $("#menu").hidden = true;
-  Object.assign(wiz, { mode, step: mode === "resume" ? 2 : 1, tex: "", busy: false, prefs: null });
+  Object.assign(wiz, { mode, step: mode === "resume" || mode === "setup" ? 2 : 1,
+                       tex: "", busy: false, prefs: null });
   $("#uwiz-form").reset();
-  $("#uwiz-adopt-row").hidden = mode === "first" || !!(state.users && state.users.current);
-  if (mode === "first") wizPrefill();
+  $("#uwiz-adopt-row").hidden = mode !== "add" || !!(state.users && state.users.current);
+  if (mode === "first" || mode === "setup") wizPrefill();
   wizScoreLabel();
   wizNote("");
   wizResumeView("drop");
   wizRender();
   $("#uwiz").hidden = false;
-  (mode === "resume" ? $("#uwiz-drop") : $("#uwiz-name")).focus();
+  (mode === "resume" || mode === "setup" ? $("#uwiz-drop") : $("#uwiz-name")).focus();
 }
 // A board that is being named already has preferences: the ones it has been
 // searching with. They are shown to be confirmed, and everything the three
@@ -4497,7 +4517,7 @@ async function wizPrefill() {
     const r = await fetch(api("/preferences"), { headers: auth.header() });
     if (!r.ok) return;
     const p = await r.json();
-    if (wiz.mode !== "first" || $("#uwiz").hidden) return;
+    if (!["first", "setup"].includes(wiz.mode) || $("#uwiz").hidden) return;
     wiz.prefs = p;
     if (!$("#uwiz-titles").value) $("#uwiz-titles").value = (p.titles || []).join(", ");
     if (!$("#uwiz-locations").value) $("#uwiz-locations").value = (p.locations || []).join(", ");
@@ -4559,6 +4579,40 @@ async function wizTakeFile(file) {
   wizResumeView("preview");
   wizRender();
 }
+// The board already has its name: save the résumé and the preferences to it.
+async function wizFinishSetup() {
+  if (wiz.step === 2) { wiz.step = 3; wizRender(); $("#uwiz-titles").focus(); return; }
+  const titles = wizList("#uwiz-titles");
+  if (!titles.length) {
+    wizNote("Add at least one job title, so the search knows what to look for.", true);
+    $("#uwiz-titles").focus();
+    return;
+  }
+  wiz.busy = true; wizRender(); wizNote("Saving…");
+  const prefs = {
+    ...(wiz.prefs || {}), titles, locations: wizList("#uwiz-locations"),
+    remote_only: $("#uwiz-remote").checked, min_match_score: Number($("#uwiz-score").value),
+    notes: $("#uwiz-notes").value.trim(),
+  };
+  delete prefs.github;
+  if (!prefs.max_new_per_run) prefs.max_new_per_run = 15;
+  const steps = [wiz.tex ? ["/resume", { tex: wiz.tex }] : null, ["/preferences", prefs]];
+  for (const step of steps.filter(Boolean)) {
+    const r = await post(step[0], step[1]);
+    if (!r || r.ok === false) {
+      wiz.busy = false; wizRender();
+      wizNote((r && r.error) || "Could not save that.", true);
+      return;
+    }
+  }
+  const hadResume = !!wiz.tex;
+  wiz.busy = false;
+  closeWizard();
+  history.replaceState(null, "", location.pathname);      // drop ?setup=1
+  toast(hadResume ? "You are set up. Add the companies you want to watch, then press Discover."
+    : "Saved. Add your résumé from your name in the top left before preparing applications.");
+  loadUsers();
+}
 const wizList = (id) => $(id).value.split(",").map((x) => x.trim()).filter(Boolean);
 async function wizSubmit(e) {
   e.preventDefault();
@@ -4575,6 +4629,7 @@ async function wizSubmit(e) {
     loadUsers();
     return;
   }
+  if (wiz.mode === "setup") { wizFinishSetup(); return; }
   const name = $("#uwiz-name").value.trim();
   const first = wiz.mode === "first";
   const adopt = !first && $("#uwiz-adopt").checked;
@@ -4627,43 +4682,26 @@ async function wizSubmit(e) {
     pollStats();
     return;
   }
-  wizNote(`Starting ${made.user}'s board. The first start can take a few minutes…`);
-  const up = await post(`/users/${encodeURIComponent(made.user)}/start`);
   wiz.busy = false;
   closeWizard();
   await loadUsers();
-  if (!up || up.ok === false) {
-    if (tab) tab.close();
-    toast(`${made.user} was added, but their board did not start: ${(up && up.error) || "unknown error"}`);
-    return;
-  }
-  if (tab) tab.location = up.dashboard;
+  // Their address starts their board if it is not up, and says so while it does.
+  if (tab) tab.location = made.dashboard;
   toast(body.resume_tex
-    ? `${made.user} is set up. Their board is open in a new tab.`
-    : `${made.user} is set up, without a résumé yet. Add one from their board before preparing applications.`);
+    ? `${made.user} is set up. Their board is opening in a new tab.`
+    : `${made.user} is added, without a résumé yet. Add one from their board before preparing applications.`);
 }
 // Switching is this tab going to the other board, started first if it is not
 // running. Each board is its own page, so nothing here follows you across.
-async function openUser(name) {
-  if (demoGuard()) return;
-  const row = name === "default" ? null : (state.users.users || []).find((u) => u.name === name);
-  const running = name === "default" ? state.users.default?.running : row?.running;
-  const who = name === "default" ? "the unnamed board" : name;
-  // The whole page says what is happening: this tab is about to leave, and a
-  // board that has to start can take minutes. A toast in the corner did not
-  // explain a page that then sat still.
-  $("#userpop").hidden = true;
-  $("#switching-title").textContent = `Switching to ${who}`;
-  $("#switching-sub").textContent = running ? "Opening their board…"
-    : "Their board is not running, so it is starting first. This can take a few minutes.";
-  $("#switching").hidden = false;
-  const r = await post(`/users/${encodeURIComponent(name)}/start`);
-  if (!took(r)) { $("#switching").hidden = true; return; }
-  window.location.href = r.dashboard;
+// Switching is this tab going to the other person's address. If their board
+// is not running, the page at that address starts it and says so.
+function openUser(name) {
+  const row = ((state.users || {}).users || []).find((u) => u.name === name);
+  if (row) window.location.href = row.dashboard;
 }
 async function stopUser(name) {
   if (demoGuard()) return;
-  if (!confirm(`Stop ${name === "default" ? "the unnamed board" : `${name}'s board`}? Anything it is applying to right now is cut off.`)) return;
+  if (!confirm(`Stop ${name}'s board? Anything it is applying to right now is cut off.`)) return;
   if (took(await post(`/users/${encodeURIComponent(name)}/stop`))) toast("Stopped.");
   loadUsers();
 }
@@ -7037,6 +7075,11 @@ function wire() {
   $("#userpop-add").addEventListener("click", () => { closePop(); openWizard("add"); });
   $("#userpop-first").addEventListener("click", () => { closePop(); openWizard("first"); });
   $("#userpop-resume").addEventListener("click", () => { closePop(); openWizard("resume"); });
+  $("#userpop-home").addEventListener("click", () => {
+    const d = state.users || {};
+    const any = (d.users || [])[0];
+    if (any) window.location.href = new URL("/", any.dashboard).href;
+  });
   // The guided window.
   $("#uwiz-form").addEventListener("submit", wizSubmit);
   $("#uwiz-close").addEventListener("click", closeWizard);

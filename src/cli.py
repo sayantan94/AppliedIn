@@ -108,6 +108,12 @@ def _apply_instance(who: users.User | None, *, fresh: bool = False) -> dict:
         os.environ["APPLIEDIN_WEB_PORT"] = str(who.port)
         os.environ["APPLIEDIN_LOCAL_DIR"] = who.local_dir
         os.environ["APPLIEDIN_REDIS_URL"] = who.redis_url
+        # A named user's board is reached through the one address, under their
+        # name. An unnamed board from before users has no such path.
+        if who.name:
+            os.environ["APPLIEDIN_BASE_PATH"] = users.base_path(who)
+        else:
+            os.environ.pop("APPLIEDIN_BASE_PATH", None)
         out["user"] = who.name or "(unnamed)"
     # After the directory is settled and before anything reads a setting: this
     # instance's own .env (if it has one) wins over the shared one.
@@ -192,7 +198,95 @@ def _wipe_instance(who: users.User | None = None) -> dict:
 
 
 def _dashboard() -> str:
+    # A named user's board is opened through the one address, under their name.
+    who = users.get(os.environ.get("APPLIEDIN_USER") or "")
+    if who is not None:
+        return users.dashboard_url(who)
     return f"http://127.0.0.1:{os.environ.get('APPLIEDIN_WEB_PORT', '8787')}"
+
+
+# ── the gateway: the one address everything is opened at ────────────────────
+# Its pid and log live in a directory of its own, beside the users' (and
+# ignored by Git the same way). It holds no application data.
+_GATEWAY_DIR = Path(".local-gateway")
+
+
+def _gateway_home() -> str:
+    return f"http://127.0.0.1:{users.gateway_port()}/"
+
+
+def _listening_pid(port: int) -> int | None:
+    import subprocess
+
+    try:
+        out = subprocess.run(  # noqa: S603,S607
+            ["lsof", "-ti", f"tcp:{port}", "-sTCP:LISTEN"],
+            capture_output=True, text=True, timeout=5).stdout.strip()
+        return int(out.splitlines()[0]) if out else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _gateway_pid() -> int | None:
+    try:
+        pid = int((_GATEWAY_DIR / "gateway.pid").read_text().strip())
+        os.kill(pid, 0)
+        return pid
+    except (OSError, ValueError):
+        return None
+
+
+def start_gateway() -> dict:
+    """Make sure the one address is being served. Safe to call every time."""
+    import subprocess
+    import sys
+
+    from core.config import shared_env
+
+    if (pid := _gateway_pid()) is not None:
+        return {"status": "already running", "pid": pid, "open": _gateway_home()}
+    port = users.gateway_port()
+    if (other := _listening_pid(port)) is not None:
+        # Something else holds the port: most likely the original board from
+        # before users, started by an older version. It is not ours to kill.
+        return {"status": "port in use", "pid": other, "port": port,
+                "error": f"Port {port} is held by another process (pid {other}). If it is "
+                         f"an older AppliedIn board, stop it with "
+                         f"`appliedin stop --port {port}` and start again."}
+    _GATEWAY_DIR.mkdir(exist_ok=True)
+    # No instance in its environment: it serves everyone and is nobody's board.
+    env = {**shared_env(), "APPLIEDIN_GATEWAY_PORT": str(port)}
+    with open(_GATEWAY_DIR / "gateway.log", "a") as fh:
+        proc = subprocess.Popen(  # noqa: S603 - our own module
+            [sys.executable, "-m", "gateway"], stdout=fh, stderr=subprocess.STDOUT,
+            start_new_session=True, env=env)
+    (_GATEWAY_DIR / "gateway.pid").write_text(str(proc.pid))
+    return {"status": "started", "pid": proc.pid, "open": _gateway_home()}
+
+
+def stop_gateway() -> dict:
+    pid = _gateway_pid()
+    if pid is None:
+        return {"status": "not running"}
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError:
+        pass
+    (_GATEWAY_DIR / "gateway.pid").unlink(missing_ok=True)
+    return {"status": "stopped", "pid": pid}
+
+
+def stop_everything() -> dict:
+    """A bare `appliedin stop`: every user's board, then the address itself."""
+    stopped = []
+    for u in users.all_users():
+        if users.is_running(u):
+            try:
+                users.stop(u)
+                stopped.append(u.name)
+            except users.UserError as exc:
+                stopped.append(f"{u.name}: {exc}")
+    return {"status": "stopped", "users": stopped, "gateway": stop_gateway()}
 
 
 def _pid_file() -> Path:
@@ -367,7 +461,7 @@ def resume(pk: str, answer: str) -> dict:
 def list_users() -> dict:
     """Everyone this checkout runs for, and whether their instance is up."""
     rows = [{"user": u.name, "running": users.is_running(u),
-             "dashboard": f"http://127.0.0.1:{u.port}",
+             "dashboard": users.dashboard_url(u),
              "local_dir": u.local_dir, "redis_db": u.redis_db,
              "own_resume": users.has_own_resume(u)} for u in users.all_users()]
     return {"default": users.default_name() or None, "users": rows}
@@ -385,7 +479,7 @@ def add_user(name: str, *, port: int | None = None, adopt_port: int | None = Non
     who = users.create(name, resume_tex=tex, github=github, port=port, adopt_port=adopt_port)
     local = Path(who.local_dir)
     out: dict = {"status": "added", "user": who.name, "local_dir": who.local_dir,
-                 "dashboard": f"http://127.0.0.1:{who.port}", "redis_db": who.redis_db}
+                 "dashboard": users.dashboard_url(who), "redis_db": who.redis_db}
     if tex:
         out["resume"] = str(local / "resume" / "base.tex")
     if github:
@@ -452,6 +546,13 @@ def main(argv: list[str] | None = None) -> None:
             print(json.dumps(out, indent=2))
             return
         who = _select(getattr(args, "user", None), getattr(args, "port", None))
+        if who is not None and not who.name and who.port == users.gateway_port() \
+                and args.cmd == "start":
+            raise users.UserError(
+                f"Port {who.port} is the address everything is opened at now, so the "
+                "board that used to sit on it cannot be started there. Run "
+                f"`appliedin start`, open {_gateway_home()} and give that board a name: "
+                "it keeps its history.")
     except users.UserError as exc:
         print(json.dumps({"status": "refused", "error": str(exc)}, indent=2))
         return
@@ -469,11 +570,27 @@ def main(argv: list[str] | None = None) -> None:
                               "hint": "appliedin start --user NAME --fresh"},
                              indent=2))
             return
+    # With nobody named, the command is about the service as a whole: the one
+    # address, and everyone behind it.
+    if who is None and not instance and args.cmd in ("start", "stop", "status"):
+        if args.cmd == "start":
+            out = {**start_gateway(), "users": [u.name for u in users.all_users()],
+                   "next": "open the address above; each person's board starts "
+                           "when it is opened"}
+        elif args.cmd == "stop":
+            out = stop_everything()
+        else:
+            out = {"gateway": {"running": _gateway_pid() is not None,
+                               "open": _gateway_home()}, **list_users()}
+        print(json.dumps(out, indent=2, default=str))
+        return
     if args.cmd == "logs":  # streams to the terminal, not JSON
         logs()
         return
     if args.cmd == "start":
         out = start(no_discover=args.no_discover)
+        if who is not None and who.name:
+            out["gateway"] = start_gateway()
     elif args.cmd == "stop":
         out = stop()
     elif args.cmd == "status":

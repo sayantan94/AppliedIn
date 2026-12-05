@@ -30,6 +30,8 @@ DEFAULT_PORT = 8787
 REDIS_DBS = range(1, 16)
 # How the dashboard addresses the original, unnamed board. Not a usable name.
 DEFAULT_KEY = "default"
+# Names that would collide with something that is not a person.
+_RESERVED = frozenset({DEFAULT_KEY, "gateway", "api", "u"})
 _NAME_RX = re.compile(r"^[a-z0-9][a-z0-9-]{0,30}$")
 
 
@@ -47,6 +49,22 @@ class User:
     @property
     def redis_url(self) -> str:
         return f"redis://localhost:6379/{self.redis_db}"
+
+
+def base_path(who: User) -> str:
+    """Where this user's board lives under the one address people open."""
+    return f"/u/{who.name}" if who.name else ""
+
+
+def gateway_port() -> int:
+    return int(os.environ.get("APPLIEDIN_GATEWAY_PORT") or DEFAULT_PORT)
+
+
+def dashboard_url(who: User) -> str:
+    """The address to give a person for this board."""
+    if not who.name:
+        return f"http://127.0.0.1:{who.port}"
+    return f"http://127.0.0.1:{gateway_port()}{base_path(who)}/"
 
 
 def _registry_path() -> Path:
@@ -79,7 +97,7 @@ def _write(data: dict) -> None:
 def slug(name: str) -> str:
     """The name as it is stored: lower case, words joined by hyphens."""
     out = re.sub(r"[^a-z0-9]+", "-", (name or "").strip().lower()).strip("-")
-    if not _NAME_RX.match(out) or out == DEFAULT_KEY:
+    if not _NAME_RX.match(out) or out in _RESERVED:
         raise UserError(
             f"{name!r} is not a usable user name. Use letters, digits and hyphens, "
             "for example `alex` or `alex-kim`.")
@@ -151,11 +169,19 @@ def add(name: str, *, port: int | None = None, adopt: bool = False) -> User:
         if port is None:
             raise UserError("Adopting an existing board needs its --port.")
         new = legacy(port)
-        new = User(name=name, port=new.port, local_dir=new.local_dir, redis_db=new.redis_db)
         if not Path(new.local_dir).is_dir():
             raise UserError(f"There is no existing board at {new.local_dir!r} to adopt.")
+        # The original board sat on the port everyone opens. That port is the
+        # gateway's now, so the board keeps its directory and its database and
+        # moves to an internal port of its own.
+        own_port = new.port
+        if own_port == gateway_port():
+            taken = {u.port for u in users} | {gateway_port()}
+            own_port = next(p for p in range(DEFAULT_PORT + 1, DEFAULT_PORT + 1000)
+                            if p not in taken and not Path(f".local-{p}").exists())
+        new = User(name=name, port=own_port, local_dir=new.local_dir, redis_db=new.redis_db)
     else:
-        taken_ports = {u.port for u in users} | {DEFAULT_PORT}
+        taken_ports = {u.port for u in users} | {DEFAULT_PORT, gateway_port()}
         if port is None:
             port = next(p for p in range(DEFAULT_PORT + 1, DEFAULT_PORT + 1000)
                         if p not in taken_ports and not Path(f".local-{p}").exists())

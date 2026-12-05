@@ -76,15 +76,18 @@ you did not read first.**
 
 ### 4. The résumé
 
-`resume/base.tex`, in LaTeX, because tailoring edits the source and Tectonic
-renders the PDF from it. Without it, tailoring has nothing to work from and the
-apply has nothing to attach.
+Each person's résumé is added from the dashboard after the server is up (step 6)
+and kept in their own directory, `.local-<name>/resume/base.tex`. It is LaTeX,
+because tailoring edits the source and Tectonic renders the PDF from it.
 
-Ask them to save it there. If they have a PDF or Word file, say plainly that it
-has to be LaTeX and offer to help convert it; do not fabricate a résumé.
+They can drop a PDF: `tools/resume_import.py` has the model transcribe it into the
+house layout, checks that the sections the truthfulness guard reads are present
+and that it compiles, and the dashboard shows the rendered page before anything
+is saved. Tell them to check it against the original. Do not fabricate a résumé,
+and do not write one into place for them from memory of a PDF.
 
-Verify: `.venv/bin/python -c "from tools.render import render_pdf; render_pdf(open('resume/base.tex').read())"`
-renders without raising.
+Without a résumé, tailoring has nothing to work from and the apply has nothing to
+attach; a named user never falls back to anybody else's.
 
 ### 5. What to look for, and what counts as a match
 
@@ -118,8 +121,13 @@ tailor reads is overridden the same way, with `APPLIEDIN_GITHUB` in `.env`.
 ./appliedin start
 ```
 
-Installs anything missing, brings up Redis, checks the config, then launches the
-daemon in the background. Dashboard on `http://127.0.0.1:8787`.
+Installs anything missing, brings up Redis, checks the config, then serves the one
+address everything is opened at: `http://127.0.0.1:8787`.
+
+That address is the gateway (`src/gateway.py`). It lists the people this checkout
+runs for and adds new ones; each person's board is a separate daemon behind it,
+reached at `/u/<name>/` and started when it is first opened. Nobody deals in
+ports: a board's own port is internal, allocated by `core/users.py`.
 
 Verify it is really up before reporting success:
 
@@ -127,9 +135,13 @@ Verify it is really up before reporting success:
 curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8787/
 ```
 
-Expect `200`. Then tell them the first run does nothing on its own: discovery is
-on a six hour schedule and does not sweep at boot, so they should press **Discover**
-scoped to one company to see the pipeline work end to end.
+Expect `200`. Then have them open it, type their name, drop their résumé and say
+what they are looking for. A new board starts paused and does nothing on its own;
+they should press **Discover** scoped to one company to see the pipeline work end
+to end.
+
+To check one person's board from the terminal: `./appliedin status --user <name>`,
+and `curl http://127.0.0.1:8787/u/<name>/stats`.
 
 ### When it does not work
 

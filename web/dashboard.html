@@ -55,13 +55,14 @@
               <span class="users-caret" aria-hidden="true">▾</span>
             </button>
             <div id="userpop" class="userpop" role="dialog" aria-label="Switch board" hidden>
-              <div class="userpop-t">Boards</div>
+              <div class="userpop-t">People</div>
               <ul class="userpop-list" id="userpop-list"></ul>
               <div class="userpop-foot">
                 <button type="button" class="userpop-act" id="userpop-first" hidden>Set up your profile</button>
                 <button type="button" class="userpop-act" id="userpop-add">+ Add a person</button>
                 <button type="button" class="userpop-act" id="userpop-resume">Change this board's résumé
                   <span class="userpop-state" id="userpop-resume-state"></span></button>
+                <button type="button" class="userpop-act" id="userpop-home">Everyone on this machine</button>
               </div>
             </div>
             </div>
@@ -593,10 +594,10 @@
         <section class="uwiz-step" data-step="1">
           <label class="uwiz-label" for="uwiz-name" id="uwiz-name-label">Their name</label>
           <input type="text" id="uwiz-name" autocomplete="off" maxlength="31" placeholder="alex">
-          <p class="uwiz-hint">Just a short label for their board, like a first name.</p>
+          <p class="uwiz-hint" id="uwiz-name-hint">Just a short label for their board, like a first name.</p>
           <label class="uwiz-label" for="uwiz-github">GitHub profile <span class="uwiz-opt">optional</span></label>
           <input type="url" id="uwiz-github" autocomplete="off" placeholder="https://github.com/their-handle">
-          <p class="uwiz-hint">Their public projects help when a résumé is tuned to a job.</p>
+          <p class="uwiz-hint" id="uwiz-github-hint">Their public projects help when a résumé is tuned to a job.</p>
           <label class="uwiz-check" id="uwiz-adopt-row" hidden>
             <input type="checkbox" id="uwiz-adopt">
             <span>The board I am looking at is already theirs. Give it their name
@@ -654,17 +655,6 @@
           <button type="submit" class="btn btn-primary" id="uwiz-next">Next</button>
         </div>
       </form>
-    </div>
-
-    <!-- Shown while this tab moves to another person's board. -->
-    <div id="switching" class="switching" role="status" aria-live="polite" hidden>
-      <div class="switching-card">
-        <span class="uwiz-spin" aria-hidden="true"></span>
-        <div>
-          <strong id="switching-title">Switching…</strong>
-          <p id="switching-sub"></p>
-        </div>
-      </div>
     </div>
 
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>

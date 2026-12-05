@@ -46,7 +46,8 @@ preflight() {
     warn "paste your key into .env (OPENAI_API_KEY=...) and try again"; exit 1; }
 
   # Warnings, not blockers: everything up to the apply works without these.
-  [ -f resume/base.tex ] || warn "no resume/base.tex — tailoring needs it"
+  # Each person's résumé is added from the dashboard and kept in their own
+  # directory; nothing here depends on a shared one.
   command -v claude >/dev/null 2>&1 || \
     warn "no 'claude' on PATH — Career Ops web search and applying need Claude Code; company feeds and tailoring still work"
 }

@@ -114,41 +114,32 @@ Only the OpenAI key is required for the tailoring-only first run. The full
 application workflow also requires Claude Code and an active direct Claude
 subscription.
 
-### 3. Add your resume
-
-AppliedIn currently uses LaTeX as the editable source of truth:
+### 3. Start AppliedIn
 
 ```bash
-mkdir -p resume
-cp "/path/to/your-resume.tex" resume/base.tex
-tectonic resume/base.tex
+./appliedin start
 ```
 
-`resume/base.tex` must compile and should be one self-contained file. Avoid
-external `\input`, image, font, or style-file dependencies because tailored
-copies are compiled in an isolated temporary directory.
+That is the whole command. `start` installs anything missing, brings up Redis and
+checks your key before launching, so it either starts properly or tells you
+exactly what is missing. It runs in the background; `./appliedin status` and
+`./appliedin stop` do what they say.
 
-Your real resume is git-ignored.
+### 4. Add yourself
 
-### 4. Start AppliedIn
+Open [http://127.0.0.1:8787](http://127.0.0.1:8787). This is the only address you
+need. It asks who is applying:
 
-```bash
-./appliedin start --no-discover
-```
+1. Type your name and press **Get started**. Your board opens at
+   `http://127.0.0.1:8787/u/<your-name>/`.
+2. **Drop your résumé.** A PDF is fine: it is transcribed into the LaTeX layout
+   AppliedIn tailors from, and you are shown the rendered page before it is
+   kept. Check it against the original, because every application is built from
+   it. A LaTeX `.tex` file works too.
+3. **Say what you are looking for**: job titles, locations, how picky the match
+   should be, and anything to rule out.
 
-That is the whole command. `start` installs anything missing, brings up Redis,
-and checks your key and resume before launching, so it either starts properly or
-tells you exactly what is missing. `--no-discover` leaves the scheduled crawler
-off, which is what you want for a first run.
-
-Startup also installs Career Ops for **Find jobs** when it is missing, including
-Git and Node.js through Homebrew if needed. Existing installations are checked
-without downloading again.
-
-It runs in the background and logs to `.local/daemon.log`. `./appliedin status`,
-`./appliedin logs` and `./appliedin stop` do what they say.
-
-Open [http://127.0.0.1:8787](http://127.0.0.1:8787), click **Tailor a role**,
+Your board starts paused, so nothing runs until you ask. Click **Tailor a role**,
 paste a public job URL, and click **Tailor resume**.
 
 The role will move through scoring and tailoring, then land in the **Tailored**
@@ -156,7 +147,7 @@ lane. Open the card to inspect:
 
 - its match score and reasoning;
 - the generated resume PDF;
-- exactly what changed from `resume/base.tex`;
+- exactly what changed from your résumé;
 - the approval gate before applying.
 
 That is the smallest useful end-to-end test. No watchlist scan and no browser
@@ -181,63 +172,18 @@ merging with it, so a private watchlist is the complete list for that instance.
 
 You rarely need to create the private copy yourself:
 
-- **From the dashboard.** Saving **Job preferences** or adding a company writes
-  the private copy, starting from the shipped file the first time. The tracked
-  files are never modified.
-- **By hand.** Copy the shipped file and edit the copy:
+- **Adding someone.** On the home page, type their name and press **Add**. Their
+board opens and asks for the same two things it asked you: their résumé and what
+they are looking for. **+ Add user** at the top of any board does the same in one
+window, without leaving the board you are on.
 
-  ```bash
-  mkdir -p .local/config
-  cp config/preferences.yaml .local/config/preferences.yaml
-  cp config/watchlist.yaml   .local/config/watchlist.yaml
-  ```
+**Switching.** Click the name in the top left of a board. Everyone is listed;
+click a person to go to their board. **Change this board's résumé** in the same
+list uses the same drop-and-preview step.
 
-Preferences are re-read for every job and the watchlist for every discovery run,
-so an edit applies without a restart. To go back to the shipped defaults, delete the private copy.
-
-Private copies are per user. A user called `alex` keeps theirs under
-`.local-alex/config/`, so two people on one machine can search for different
-roles at different companies.
-
-### Run AppliedIn for more than one person
-
-You start AppliedIn once, with `./appliedin start`, and open it at one address:
-[http://127.0.0.1:8787](http://127.0.0.1:8787). Everything after that is grouped
-by **user**, not by port. With no users added, that dashboard is your own default
-board. When you want to run it for someone else as well, add them as a user from
-there.
-
-You never choose or remember a port. Each user's board is given its own local
-address automatically when they are added, and the dashboard takes you to it
-when you switch. Each user is a separate instance with their own directory and their own
-Redis database, so they have their own board, queue, résumé, preferences,
-companies, application identities, approved answers, saved logins and agent
-instructions. One user's instance cannot see or dispatch another's applications,
-and several can run at once.
-
-**From the dashboard.** The top left shows whose board you are on, next to
-**+ Add user**.
-
-1. **+ Add user** opens a three-step window:
-   - **Who**: a short name, and optionally their GitHub profile.
-   - **Résumé**: drop a PDF or a LaTeX `.tex` file. A PDF is transcribed into the
-     house layout by the model, and you are shown the rendered page before
-     anything is kept. Check it against the original: every application is built
-     from it. You can skip this and add it later.
-   - **What they want**: job titles, locations, how picky the match should be,
-     and anything to rule out. Saved as that user's own preferences.
-2. **Create and open** creates them, starts their instance and opens it.
-3. In their board, add the **companies** to watch. Everything saved there belongs
-   to that user alone.
-
-**Switching.** Click the name in the top left. Every board is listed, including
-the unnamed default one, each with a **Switch** button that starts it if needed
-and takes you there. **Replace résumé…** in the same panel works the same way as
-the résumé step above, for the board you are on.
-
-To turn the board you are looking at into a named user, tick **The board I am
-looking at is already theirs** in the first step. Nothing is moved: the board
-keeps its history, and takes its own copy of the résumé it has been using.
+**A board from before this version.** If AppliedIn was already in use here, its
+history is in `.local/`. The home page offers it once: give it a name and it
+becomes that person's board, with everything it had.
 
 A user never borrows another person's material. Until they have a résumé of
 their own, nothing is tailored for them, and the tailor reads a GitHub profile
@@ -257,12 +203,15 @@ Everything about a user lives in `.local-<name>/`, and the list of users in
 **From the terminal**, the same things:
 
 ```bash
+./appliedin start                # the one address; boards start when opened
+./appliedin stop                 # everyone's board, then the address
+./appliedin status               # who exists, and whose board is running
 ./appliedin user add alex --resume ~/alex-resume.tex --github https://github.com/alex
-./appliedin start  --user alex
-./appliedin status --user alex
+./appliedin start  --user alex   # start one person's board now
+./appliedin start  --user alex --no-discover   # the same, scheduled crawling off
+./appliedin status --user alex   # that board's pipeline counts
+./appliedin logs   --user alex
 ./appliedin stop   --user alex
-./appliedin users                # who exists, and whose instance is running
-./appliedin user default alex    # who a command with no --user means
 ```
 
 `./appliedin start --user alex --fresh` empties that user's instance first. It
@@ -580,14 +529,18 @@ before submitting an application under your name.
 ## Everyday commands
 
 ```bash
-./appliedin start                 # dashboard, workers, scheduled discovery
-./appliedin start --no-discover   # dashboard + workers, no scheduled crawling
-./appliedin status                # daemon health and pipeline counts
-./appliedin logs                  # follow .local/daemon.log
-./appliedin stop                  # stop the daemon
+./appliedin start                 # serve http://127.0.0.1:8787
+./appliedin status                # who exists, and whose board is running
+./appliedin stop                  # stop every board and the address
 
-./appliedin discover              # one discovery pass
-./appliedin work                  # process the queued roles
+# One person's board. Every command below takes --user.
+./appliedin start  --user alex    # dashboard, workers, scheduled discovery
+./appliedin start  --user alex --no-discover   # no scheduled crawling
+./appliedin status --user alex    # daemon health and pipeline counts
+./appliedin logs   --user alex    # follow their daemon log
+
+./appliedin discover --user alex  # one discovery pass
+./appliedin work     --user alex  # process the queued roles
 ./appliedin run                   # discover, then process
 ./appliedin resume <pk> "<answer>" # answer a human gate from the CLI
 ```
@@ -607,7 +560,7 @@ The most useful environment variables are:
 | `APPLIEDIN_CRITIC_MODEL` | orchestrator model | optional critic override |
 | `APPLIEDIN_WRITER_MODEL` | orchestrator model | optional free-text writer override |
 | `APPLIEDIN_REDIS_URL` | `redis://localhost:6379/0` | local tracking and queues |
-| `APPLIEDIN_WEB_PORT` | `8787` | port of the default board; users' boards are assigned theirs |
+| `APPLIEDIN_GATEWAY_PORT` | `8787` | the one port AppliedIn is opened at; each board's own port is internal and assigned for you |
 | `APPLIEDIN_DISCOVER_INTERVAL_SEC` | `21600` | discovery interval in seconds |
 | `APPLIEDIN_EVAL_LANES` | `2` | concurrent scoring and tailoring workers |
 
