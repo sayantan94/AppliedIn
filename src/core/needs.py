@@ -36,27 +36,7 @@ ELIGIBILITY = "eligibility"  # clearance, citizenship, export control
 MISMATCH = "mismatch"        # the posting is not what the board thinks it is
 OTHER = "other"
 
-TITLES = {
-    QUESTION: "Questions to answer",
-    SEVERAL: "Several questions at once",
-    VERIFY: "Verify an email",
-    ACCOUNT: "Sign-in or account",
-    ELIGIBILITY: "Eligibility and clearance",
-    MISMATCH: "Posting looks wrong",
-    OTHER: "Everything else",
-}
-HINTS = {
-    QUESTION: "The same question from several employers is asked once. Your answer "
-              "is saved to this board's answers and used from then on.",
-    SEVERAL: "Each of these needs more than one answer, so they are answered one at a time.",
-    VERIFY: "Click the link in the email each employer sent, then continue.",
-    ACCOUNT: "The employer's site wants a sign-in before the form appears.",
-    ELIGIBILITY: "These roles ask about clearance, citizenship or export control.",
-    MISMATCH: "The link opened a different role, a closed posting, or one outside "
-              "what this board is looking for. Usually these are skipped.",
-    OTHER: "",
-}
-ORDER = [QUESTION, SEVERAL, VERIFY, ACCOUNT, ELIGIBILITY, MISMATCH, OTHER]
+KINDS = (QUESTION, SEVERAL, VERIFY, ACCOUNT, ELIGIBILITY, MISMATCH, OTHER)
 
 # A quoted span, straight or curly quotes, up to a long form question. The
 # lookarounds keep an apostrophe inside a word ("don't") from opening a quote.

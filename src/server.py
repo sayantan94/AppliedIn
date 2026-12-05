@@ -19,6 +19,7 @@ from fastapi import BackgroundTasks, FastAPI
 from fastapi.responses import Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from core import needs as _needs
 from core.config import get_settings
 from core.ids import is_internal_pk
 from core.models import Status
@@ -261,6 +262,10 @@ def _to_ui(row: dict, artifacts) -> dict:
         "posted_at": row.get("posted_at") or "",
         "applied_at": row.get("applied_at") or "",
         "gate_question": (row.get("gate_pending") or {}).get("question"),
+        # What the gate is really asking, so the page can put like with like
+        # and ask an identical question once (core/needs.py).
+        "need": (_needs.classify((row.get("gate_pending") or {}).get("question") or "").as_dict()
+                 if row.get("status") == "needs_human" else None),
         "skip_reason": row.get("skip_reason"),
         "review_skipped": bool(row.get("review_skipped")),
         "review_rejected": row.get("skip_reason") == "review_rejected",
@@ -1824,6 +1829,56 @@ def create_app() -> FastAPI:
         from agent.run import resume_job
         background.add_task(resume_job, pk, body.get("answer", ""))
         return {"ok": True, "status": "resuming"}
+
+    @app.post("/actions/answer-group")
+    def answer_group(body: dict, background: BackgroundTasks):
+        """One answer for the SAME question from several employers.
+
+        The page sends the question's group and the applications it showed.
+        Both are checked again here: an application is answered only if it is
+        still waiting AND its gate still reads as that exact question, so an
+        answer can never reach a form that asked something else. The answer is
+        saved once to this board's answers, then each application continues.
+        """
+        from agent.run import resume_job
+        from core.models import AnswerScope
+
+        body = body or {}
+        group = str(body.get("group") or "").strip()
+        answer = str(body.get("answer") or "").strip()
+        wanted = [str(pk) for pk in (body.get("pks") or [])]
+        if not group or not wanted:
+            return {"ok": False, "error": "Nothing to answer."}
+        if not answer or answer.lower() == "approved":
+            return {"ok": False, "error": "Type the answer first."}
+        stores = make_stores(settings)
+        matched, label, skipped = [], "", []
+        for pk in dict.fromkeys(wanted):
+            row = stores.tracking.get(pk) or {}
+            need = _needs.classify((row.get("gate_pending") or {}).get("question") or "")
+            if row.get("status") == "needs_human" and need.group == group:
+                matched.append(row)
+                label = label or need.label
+            else:
+                skipped.append(pk)
+        if not matched:
+            return {"ok": False, "error": "Those applications are no longer waiting on "
+                                          "that question. Refresh the board."}
+        companies = {(r.get("company") or "").strip() for r in matched}
+        company = next(iter(companies)) if len(companies) == 1 else ""
+        # A question about one employer ("why us?", or one that names them)
+        # stays with that employer. Anything asked by several is a fact about
+        # the person and is used everywhere.
+        low = label.lower()
+        personal = bool(company) and (low.startswith("why") or "this role" in low
+                                      or company.lower() in low)
+        scope = AnswerScope.COMPANY if personal else AnswerScope.GLOBAL
+        stores.answer_bank.put(label, answer, scope, company=company or None,
+                               source="dashboard")
+        for row in matched:
+            background.add_task(resume_job, row["pk"], answer, bank=False)
+        return {"ok": True, "answered": len(matched), "skipped": skipped,
+                "saved_as": label, "scope": scope.value}
 
     @app.post("/actions/mark-applied/{pk:path}")
     def mark_applied(pk: str, body: dict | None = None):

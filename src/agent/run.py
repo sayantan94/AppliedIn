@@ -750,7 +750,7 @@ def retailor(pk: str, note: str | None = None, stores: Any = None) -> dict:
             "note": state["tailor_note"]}
 
 
-def resume_job(pk: str, answer: str, stores: Any = None) -> dict:
+def resume_job(pk: str, answer: str, stores: Any = None, *, bank: bool = True) -> dict:
     """Human answered the gate: SAVE the answer as a reusable fact, then continue.
 
     APPLIER gates (the "Ready to apply?" approval, or a field the browser needed)
@@ -773,7 +773,10 @@ def resume_job(pk: str, answer: str, stores: Any = None) -> dict:
 
     question = (row.get("gate_pending") or {}).get("question") or ""
     approval = question.startswith("Ready to apply")
-    if question and not approval and answer.strip().lower() not in ("", "approved"):
+    # `bank=False` when the caller has already saved the answer, once, under the
+    # question itself: one answer given to several employers' identical
+    # question is one fact, not one copy per application.
+    if bank and question and not approval and answer.strip().lower() not in ("", "approved"):
         # Bank real answers so the same question never gates again. Facts (name,
         # work auth, …) are GLOBAL; company/role-specific prose ("why this role?")
         # stays scoped to THIS company.

@@ -63,7 +63,6 @@ def test_an_apostrophe_inside_a_word_does_not_open_a_quote():
     assert got.kind == needs.OTHER and got.group == ""
 
 
-def test_every_kind_has_a_title_and_a_place_in_the_order():
-    kinds = {needs.QUESTION, needs.SEVERAL, needs.VERIFY, needs.ACCOUNT,
-             needs.ELIGIBILITY, needs.MISMATCH, needs.OTHER}
-    assert kinds == set(needs.TITLES) == set(needs.HINTS) == set(needs.ORDER)
+def test_every_gate_lands_in_a_known_kind():
+    for text in ("", "anything at all", gate("Notice period?")):
+        assert needs.classify(text).kind in needs.KINDS

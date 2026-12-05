@@ -2208,6 +2208,58 @@ function needsCard(r) {
     </div>
   </article>`;
 }
+// "Needs you", put in order. Most of what waits is a few situations repeated:
+// an email to verify, a sign-in, a posting that is the wrong role. Those are
+// shown together under what they are. And when several employers ask the very
+// same form question, it is asked ONCE: the answer goes to every one of those
+// applications and is saved to this board's answers. The server decides what
+// counts as the same question (core/needs.py); it is the exact wording, never
+// a resemblance, because the answer is typed into real forms.
+const NEED_KINDS = [
+  ["question", "Questions to answer",
+   "A question several employers ask is asked once. Your answer is saved and reused."],
+  ["several", "Several questions at once", "Each of these needs more than one answer."],
+  ["verify", "Verify an email",
+   "Click the link in the email each employer sent, then press Approve & continue."],
+  ["account", "Sign-in or account", "The employer's site wants a sign-in before the form appears."],
+  ["eligibility", "Eligibility and clearance",
+   "These roles ask about clearance, citizenship or export control."],
+  ["mismatch", "Posting looks wrong",
+   "A different role, a closed posting, or one outside what you are looking for."],
+  ["other", "Everything else", ""],
+];
+const needKind = (r) => (r.need && r.need.kind) || "other";
+
+function needsGroupCard(rows) {
+  const need = rows[0].need;
+  const key = need.group;
+  const who = (state.users && state.users.current) || "";
+  const companies = [...new Set(rows.map((r) => r.company))];
+  const askers = companies.length === 1
+    ? `${rows.length} applications at ${companies[0]} ask this`
+    : `${companies.length} employers ask this, across ${rows.length} applications`;
+  const quick = (need.choices || []).map((c) =>
+    `<button type="button" class="btn" data-group-quick="${esc(c)}" data-group="${esc(key)}">${esc(c)}</button>`).join("");
+  return `<article class="gatecard groupcard" data-group-card="${esc(key)}">
+    <header>
+      <div><span class="gc-co">${esc(askers)}</span></div>
+      <div class="gc-side"><span class="gatepill">one answer for all ${rows.length}</span></div>
+    </header>
+    <div class="gc-q group-q">${esc(need.label)}</div>
+    <ul class="group-who">${rows.map((r) => `<li>
+      <span class="gc-co">${esc(r.company)}</span><span class="gc-role">${esc(r.title)}</span>
+      <button class="btn btn-ghost" data-open="${esc(r.pk)}">Details</button></li>`).join("")}</ul>
+    <div class="gc-answer">
+      <textarea class="gate-input" rows="2" data-group-answer="${esc(key)}"
+        placeholder="Type your answer once. It goes to all ${rows.length} applications."></textarea>
+      <div class="gc-actions">
+        ${quick}
+        <button class="btn btn-primary" data-group-send="${esc(key)}">Answer all ${rows.length} &amp; continue</button>
+        <span class="group-note">Saved to ${who ? `${esc(who)}'s` : "this board's"} answers and reused next time.</span>
+      </div>
+    </div>
+  </article>`;
+}
 function viewNeeds() {
   const all = state.apps.filter((a) => a.status === "needs_human");
   const items = visible(all);
@@ -2217,12 +2269,68 @@ function viewNeeds() {
           The pipeline is running clean — questions and approvals will land here.</div>`;
   }
   const approvable = items.filter(approveAllPicks).length;
+  const present = NEED_KINDS.filter(([kind]) => items.some((r) => needKind(r) === kind));
   const head = `<div class="pane-note">
-    <span>${items.length} waiting on you — answer or approve to continue.</span>
+    <span>${items.length} waiting on you, in ${present.length} group${present.length === 1 ? "" : "s"}.</span>
     ${approvable ? `<button class="btn btn-amber" data-approve-all="1">
       Approve all ${approvable} ready</button>` : ""}
-  </div>`;
-  return head + items.map(needsCard).join("");
+  </div>
+  <nav class="need-jump" aria-label="Jump to a group">${present.map(([kind, title]) =>
+    `<a href="#need-${kind}">${esc(title)} <b>${items.filter((r) => needKind(r) === kind).length}</b></a>`).join("")}</nav>`;
+  const sections = present.map(([kind, title, hint]) => {
+    const rows = items.filter((r) => needKind(r) === kind);
+    let body;
+    if (kind === "question") {
+      // Identical questions first, biggest group first; then the one-offs.
+      const groups = new Map();
+      for (const r of rows) {
+        const k = r.need.group;
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push(r);
+      }
+      const shared = [...groups.values()].filter((g) => g.length > 1)
+        .sort((a, b) => b.length - a.length);
+      const single = [...groups.values()].filter((g) => g.length === 1).map((g) => g[0]);
+      body = shared.map(needsGroupCard).join("") + single.map(needsCard).join("");
+    } else {
+      body = rows.map(needsCard).join("");
+    }
+    const bulk = kind === "mismatch" && rows.length > 1
+      ? `<button class="btn btn-ghost" data-need-skip-all="${kind}">Skip all ${rows.length}</button>` : "";
+    return `<section class="need-sec" id="need-${kind}">
+      <header class="need-head">
+        <h3>${esc(title)} <span class="need-n mono">${rows.length}</span></h3>
+        ${hint ? `<p>${esc(hint)}</p>` : ""}${bulk}
+      </header>${body}</section>`;
+  }).join("");
+  return head + sections;
+}
+// One answer for every application that asked the same question.
+async function answerGroup(key, answer) {
+  if (demoGuard()) return;
+  answer = (answer || "").trim();
+  if (!answer) { toast("Type the answer first."); return; }
+  const rows = state.apps.filter((a) => a.status === "needs_human" && a.need && a.need.group === key);
+  if (!rows.length) return;
+  const label = rows[0].need.label;
+  if (!confirm(`Send this answer to ${rows.length} applications?\n\n${label}\n\n→ ${answer}`)) return;
+  const r = await post("/actions/answer-group", { group: key, answer, pks: rows.map((x) => x.pk) });
+  if (!took(r)) return;
+  rows.forEach((x) => markBusy(x.pk, "queued…"));
+  toast(`Answered ${r.answered} application${r.answered === 1 ? "" : "s"}. Saved to your answers.`);
+  loadQueue(); loadApps();
+}
+async function skipNeedKind(kind) {
+  if (demoGuard()) return;
+  const rows = visible(state.apps.filter((a) => a.status === "needs_human" && needKind(a) === kind));
+  if (!rows.length || !confirm(`Skip these ${rows.length} jobs? They move to closed.`)) return;
+  let done = 0;
+  for (const r of rows) {
+    const out = await post(`/actions/skip/${encodeURIComponent(r.pk)}`);
+    if (out && out.ok) done += 1;
+  }
+  toast(`Skipped ${done} of ${rows.length}.`);
+  loadQueue(); loadApps();
 }
 
 // --- Unable-to-do-it cards -------------------------------------------------
@@ -6658,6 +6766,16 @@ function wire() {
     const reviewButton = e.target.closest("[data-review-action]");
     if (reviewButton) { reviewAction(reviewButton.dataset.reviewAction, reviewButton.dataset.company, null, reviewButton.dataset.reviewDay ?? null); return; }
     if (e.target.closest("[data-approve-all]")) { approveAll(); return; }
+    const gSend = e.target.closest("[data-group-send]");
+    if (gSend) {
+      const key = gSend.dataset.groupSend;
+      answerGroup(key, $(`#pane textarea[data-group-answer="${CSS.escape(key)}"]`)?.value);
+      return;
+    }
+    const gQuick = e.target.closest("[data-group-quick]");
+    if (gQuick) { answerGroup(gQuick.dataset.group, gQuick.dataset.groupQuick); return; }
+    const gSkip = e.target.closest("[data-need-skip-all]");
+    if (gSkip) { skipNeedKind(gSkip.dataset.needSkipAll); return; }
     const runAllBtn = e.target.closest("[data-run-all]");
     if (runAllBtn) { e.stopPropagation(); runProcess(); return; }
     const runNow = e.target.closest('[data-act="run-now"]');

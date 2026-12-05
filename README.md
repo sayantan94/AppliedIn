@@ -467,6 +467,19 @@ profile so the form and PDF do not disagree.
 Do not prefill voluntary demographic answers unless you intentionally want them
 used. Unknown protected-characteristic fields are left unanswered.
 
+### Answer once, reuse everywhere
+
+When an application stops on something only you can answer, it lands in **Needs
+you**. The tab sorts what is waiting by what it is: questions to answer, emails
+to verify, sign-ins, postings that turned out to be the wrong role. When several
+applications ask the very same question, it is shown once; your answer goes to
+all of them and is saved to your answers, so the next form that asks it is
+filled without stopping.
+
+Only an identical question shares an answer. Questions that merely look alike
+are kept apart and answered separately, because each answer is typed into a real
+form.
+
 ## Claude subscription required for application submission
 
 Tailoring works without Claude. Submitting through the default `chrome` engine
