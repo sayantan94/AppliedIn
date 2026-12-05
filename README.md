@@ -195,15 +195,21 @@ You rarely need to create the private copy yourself:
 Preferences are re-read for every job and the watchlist for every discovery run,
 so an edit applies without a restart. To go back to the shipped defaults, delete the private copy.
 
-Private copies are per instance. An instance started with `--port 8788` keeps its
-own under `.local-8788/config/`, so two instances on one machine can search for
-different roles at different companies.
+Private copies are per user. A user called `alex` keeps theirs under
+`.local-alex/config/`, so two people on one machine can search for different
+roles at different companies.
 
 ### Run AppliedIn for more than one person
 
-AppliedIn works with no users at all: start it and the dashboard is your own
-default instance. When you want to run it for someone else as well, add them as a
-**user**. Each user is a separate instance with their own directory and their own
+You start AppliedIn once, with `./appliedin start`, and open it at one address:
+[http://127.0.0.1:8787](http://127.0.0.1:8787). Everything after that is grouped
+by **user**, not by port. With no users added, that dashboard is your own default
+board. When you want to run it for someone else as well, add them as a user from
+there.
+
+You never choose or remember a port. Each user's board is given its own local
+address automatically when they are added, and the dashboard takes you to it
+when you switch. Each user is a separate instance with their own directory and their own
 Redis database, so they have their own board, queue, résumé, preferences,
 companies, application identities, approved answers, saved logins and agent
 instructions. One user's instance cannot see or dispatch another's applications,
@@ -257,12 +263,14 @@ Everything about a user lives in `.local-<name>/`, and the list of users in
 ./appliedin stop   --user alex
 ./appliedin users                # who exists, and whose instance is running
 ./appliedin user default alex    # who a command with no --user means
-./appliedin user add alex --adopt-port 8788   # name a board started with --port
 ```
 
 `./appliedin start --user alex --fresh` empties that user's instance first. It
-refuses to empty the original unnamed board in `.local/`. `--port` keeps working
-for boards that have not been given to a user.
+refuses to empty the original unnamed board in `.local/`.
+
+Older versions told instances apart by port (`--port 8788`). That still works for
+a board made that way, and `./appliedin user add alex --adopt-port 8788` gives
+such a board a name without moving anything.
 
 What every instance still shares:
 
@@ -316,9 +324,9 @@ agents receive it on new model requests or browser sessions. Already-running
 browser sessions keep their existing instructions. Structured job filters,
 approved facts and application safety checks still apply.
 
-Instructions are private to each instance: `<local_dir>/steering.md`, normally
-`.local/steering.md` on port 8787 and `.local-8788/steering.md` when started with
-`--port 8788`. Saving one instance never copies its instructions to another.
+Instructions are private to each user: `.local/steering.md` for the default
+board and `.local-<name>/steering.md` for a user. Saving one never copies its
+instructions to another.
 The editor preserves unsaved drafts across tabs and rejects stale saves if another
 window has changed the file.
 
@@ -599,7 +607,7 @@ The most useful environment variables are:
 | `APPLIEDIN_CRITIC_MODEL` | orchestrator model | optional critic override |
 | `APPLIEDIN_WRITER_MODEL` | orchestrator model | optional free-text writer override |
 | `APPLIEDIN_REDIS_URL` | `redis://localhost:6379/0` | local tracking and queues |
-| `APPLIEDIN_WEB_PORT` | `8787` | dashboard port |
+| `APPLIEDIN_WEB_PORT` | `8787` | port of the default board; users' boards are assigned theirs |
 | `APPLIEDIN_DISCOVER_INTERVAL_SEC` | `21600` | discovery interval in seconds |
 | `APPLIEDIN_EVAL_LANES` | `2` | concurrent scoring and tailoring workers |
 
