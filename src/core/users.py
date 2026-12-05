@@ -244,6 +244,8 @@ def create(name: str, *, resume_tex: str = "", github: str = "",
         check_resume(resume_tex)
     who = (add(name, port=adopt_port, adopt=True) if adopt_port is not None
            else add(name, port=port))
+    if adopt_port is None:
+        _start_paused(who)
     if resume_tex:
         write_resume(who.local_dir, resume_tex)
     elif adopt_port is not None:
@@ -264,6 +266,24 @@ def create(name: str, *, resume_tex: str = "", github: str = "",
                 if not ln.startswith("APPLIEDIN_GITHUB=")]
         env.write_text("\n".join([*kept, f"APPLIEDIN_GITHUB={github}"]) + "\n")
     return who
+
+
+def _start_paused(who: User) -> None:
+    """A new person's board does nothing on its own until they say so.
+
+    It starts with no companies of its own, so it would search the shipped
+    watchlist, which is somebody else's choice of employers, the moment it came
+    up. Paused, it waits for them to set up and press the button. Only the
+    automatic loops are held: anything they press still runs.
+    """
+    try:
+        import redis
+
+        from core.flags import _KEY
+
+        redis.Redis.from_url(who.redis_url).hset(_KEY, "paused", "yes")
+    except Exception:  # noqa: BLE001 — no Redis yet is not a reason to refuse a user
+        pass
 
 
 def is_running(who: User) -> bool:
@@ -321,5 +341,6 @@ def stop(who: User) -> dict:
 def resolve(key: str) -> User | None:
     """A user by name, or the unnamed default board for `DEFAULT_KEY`."""
     if (key or "").strip().lower() == DEFAULT_KEY:
-        return legacy(DEFAULT_PORT)
+        # Once somebody has adopted that board it is theirs, under their name.
+        return by_port(DEFAULT_PORT) or legacy(DEFAULT_PORT)
     return get(key)

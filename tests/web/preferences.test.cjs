@@ -424,7 +424,7 @@ test('one collapsible queue includes ready, waiting and applying with safe selec
   assert.match(markup, /Application queue/);
   assert.match(markup, /review-status ready">Needs approval/);
   assert.match(markup, /review-status waiting">Waiting to apply/);
-  assert.match(markup, /review-status applying">Applying/);
+  assert.match(markup, /review-status applying">(<span class="rv-spin"[^>]*><\/span>)?Applying/);
   assert.match(markup, /data-review-pick="beta#keep"[^>]*disabled/);
   assert.match(markup, /Stop all applying/);
   h.context.paintReviewSelection({dataset:{reviewPick:'beta#keep'},checked:true});
@@ -507,7 +507,8 @@ test('drawer Force apply routes to preparation and unfamiliar actions never skip
   Object.assign(row,{status:'skipped',skip_reason:'low_score',match_score:6});
   h.context.reply=async()=>({ok:true,next:'review'});
   h.context.markTailoring=()=>{}; h.context.closeDrawer=()=>{};
-  const start=source.indexOf('  $("#drawer").addEventListener("click", (e) => {');
+  // The LAST drawer listener: an earlier one handles links between applications.
+  const start=source.lastIndexOf('  $("#drawer").addEventListener("click", (e) => {');
   const end=source.indexOf('  $("#scrim").addEventListener("click", closeDrawer);',start);
   vm.runInContext(source.slice(start,end),h.context);
   const click=kind=>h.node('#drawer').emit('click',{target:{closest:selector=>selector==='[data-act]'?{dataset:{act:kind,pk:row.pk}}:null}});

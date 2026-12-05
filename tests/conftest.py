@@ -109,6 +109,17 @@ def _isolate_owner_state(tmp_path, monkeypatch):
     except Exception:  # noqa: BLE001 — never block a run on the isolation itself
         pass
 
+    # A new user's board is paused by writing to ITS Redis database. A test
+    # that adds one must not reach a real database on this machine.
+    try:
+        from core import users
+
+        paused = []
+        monkeypatch.setattr(users, "_start_paused", lambda who: paused.append(who.name))
+        monkeypatch.setattr(users, "_paused_in_tests", paused, raising=False)
+    except Exception:  # noqa: BLE001
+        pass
+
     from types import SimpleNamespace
 
     from core import steering

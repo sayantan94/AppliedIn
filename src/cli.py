@@ -124,6 +124,10 @@ def _apply_instance(who: users.User | None, *, fresh: bool = False) -> dict:
     return out
 
 
+# What in an instance's directory is the person rather than their history.
+_PROFILE = frozenset({"resume", "config", ".env"})
+
+
 def _wipe_instance(who: users.User | None = None) -> dict:
     """Empty this instance's state so it starts with no history at all.
 
@@ -162,10 +166,20 @@ def _wipe_instance(who: users.User | None = None) -> dict:
         return {"refused": "this instance resolved to Redis db 0, which is the "
                            "original board. Nothing was deleted.",
                 "redis": s.redis_url}
-    if local.exists():
-        shutil.rmtree(local)
-        done["removed"] = str(local)
+    # History goes; the person stays. Their résumé, preferences, companies and
+    # own settings are what makes this instance theirs, and "start with no
+    # history" must not mean "upload your résumé again".
     local.mkdir(parents=True, exist_ok=True)
+    kept = []
+    for entry in local.iterdir():
+        if entry.name in _PROFILE:
+            kept.append(entry.name)
+        elif entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
+    done["removed"] = str(local)
+    done["kept"] = sorted(kept)
     try:
         import redis
 

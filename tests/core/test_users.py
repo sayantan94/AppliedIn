@@ -7,6 +7,7 @@ that already held someone's applications. These pin the registry that replaced
 it, and the one property that matters most: two users never get the same board.
 """
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -126,3 +127,38 @@ def test_fresh_will_not_empty_the_original_board(tmp_path, monkeypatch):
     out = cli._apply_instance(users.legacy(users.DEFAULT_PORT), fresh=True)
     assert "refused" in out["wiped"]
     assert (tmp_path / ".local").is_dir()
+
+
+def test_fresh_clears_the_history_and_keeps_the_person(tmp_path, monkeypatch):
+    import redis
+
+    flushed = []
+    monkeypatch.setattr(redis.Redis, "from_url", classmethod(
+        lambda cls, url: SimpleNamespace(flushdb=lambda: flushed.append(url))))
+    monkeypatch.setattr(cli, "_running_pid", lambda: None)
+    monkeypatch.setattr(cli, "_port_pid", lambda: None)
+    who = users.add("alex")
+    home = tmp_path / ".local-alex"
+    (home / "resume").mkdir()
+    (home / "resume" / "base.tex").write_text("their résumé")
+    (home / "config").mkdir()
+    (home / "config" / "preferences.yaml").write_text("titles: [Analyst]\n")
+    (home / ".env").write_text("APPLIEDIN_GITHUB=https://github.com/alex\n")
+    (home / "facts.md").write_text("old answers")
+    (home / "output").mkdir()
+    (home / "output" / "old.pdf").write_text("x")
+
+    out = cli._apply_instance(who, fresh=True)["wiped"]
+
+    assert out["kept"] == [".env", "config", "resume"] and flushed == [who.redis_url]
+    assert (home / "resume" / "base.tex").read_text() == "their résumé"
+    assert (home / "config" / "preferences.yaml").is_file() and (home / ".env").is_file()
+    assert not (home / "facts.md").exists() and not (home / "output").exists()
+
+
+def test_a_new_board_starts_paused_and_an_adopted_one_is_left_as_it_was(tmp_path, monkeypatch):
+    monkeypatch.setattr("tools.render.render_pdf", lambda tex: b"%PDF")
+    users.create("alex")
+    (tmp_path / ".local-8795").mkdir()
+    users.create("sam", adopt_port=8795)
+    assert users._paused_in_tests == ["alex"]
