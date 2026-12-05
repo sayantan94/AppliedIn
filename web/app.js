@@ -4374,17 +4374,27 @@ function renderUsers() {
   const d = state.users || { current: "", users: [], resume: {} };
   // The header button names whose instance this is, or how many people exist.
   const n = (d.users || []).length;
-  $("#btn-users-label").textContent = d.current || (n ? `Users · ${n}` : "Users");
+  $("#btn-users-label").textContent = d.current || "Set up profile";
+  $("#btn-users").classList.toggle("users-unset", !d.current);
+  // A board nobody has claimed starts by asking who it is for. Once per tab:
+  // closing the window is an answer, and the button stays to come back to.
+  if (!d.current && !sessionStorage.getItem("appliedin.profilePrompted")
+      && $("#uwiz").hidden) {
+    sessionStorage.setItem("appliedin.profilePrompted", "1");
+    openWizard("first");
+  }
+  $("#userpop-first").hidden = !!d.current;
   $("#userpop-resume-state").textContent = d.resume && d.resume.own ? ""
     : d.resume && d.resume.present ? "using the shared one" : "none yet";
   // Every board there is, the one in front of you ticked, each of the others
   // one press away. The unnamed default board is listed too, so there is
   // always a way back to it.
   const rows = (d.users || []).map((u) => ({ ...u, key: u.name, label: u.name }));
-  if (d.default) rows.unshift({ ...d.default, key: "default", label: "Default board" });
+  if (d.default) rows.unshift({ ...d.default, key: "default", label: "Unnamed board" });
   $("#userpop-list").innerHTML = rows.map((u) => {
     const initial = esc((u.key === "default" ? "•" : u.label[0] || "?").toUpperCase());
-    const sub = u.current ? "You are here" : u.running ? "Running" : "Not running";
+    const sub = u.current ? (u.key === "default" ? "You are here · not set up yet" : "You are here")
+      : u.running ? "Running" : "Not running";
     const body = `<span class="userpop-av" aria-hidden="true">${initial}</span>
       <span class="userpop-who"><b>${esc(u.label)}</b><small>${sub}</small></span>`;
     return u.current
@@ -4429,12 +4439,24 @@ function wizResumeView(view) {            // "drop" | "busy" | "preview"
   $("#uwiz-form").classList.toggle("wide", view === "preview" && wiz.step === 2);
 }
 function wizRender() {
-  const add = wiz.mode === "add";
-  const adopt = add && $("#uwiz-adopt").checked;
-  $("#uwiz-title").textContent = add ? "Add a person" : "Replace the résumé";
-  $("#uwiz-sub").textContent = add
-    ? "They get their own board, résumé, preferences and saved answers. Nothing is shared with anyone else."
-    : "Every application from this board is built from this résumé.";
+  // "first" is the same three steps for the board in front of you: it has no
+  // name yet, and this is where it gets one.
+  const first = wiz.mode === "first";
+  const add = wiz.mode === "add" || first;
+  const adopt = !first && add && $("#uwiz-adopt").checked;
+  $("#uwiz-title").textContent = first ? "Set up your profile"
+    : add ? "Add a person" : "Replace the résumé";
+  $("#uwiz-sub").textContent = first
+    ? "Tell this board who it is working for. Your résumé, preferences and saved answers are kept under your name, separate from anyone you add later."
+    : add
+      ? "They get their own board, résumé, preferences and saved answers. Nothing is shared with anyone else."
+      : "Every application from this board is built from this résumé.";
+  $("#uwiz-name-label").textContent = first ? "Your name" : "Their name";
+  $("#uwiz-titles-label").textContent = first ? "Job titles you want" : "Job titles they want";
+  $("#uwiz-drop-title").textContent = first ? "Drop your résumé here, or click to choose"
+    : "Drop their résumé here, or click to choose";
+  const has = first && state.users && state.users.resume && state.users.resume.present;
+  $("#uwiz-has-resume").hidden = !has || !!wiz.tex;
   $("#uwiz-steps").hidden = !add;
   for (const li of $("#uwiz-steps").children) {
     const n = Number(li.dataset.step);
@@ -4450,21 +4472,39 @@ function wizRender() {
   next.disabled = wiz.busy || (!add && !wiz.tex);
   next.textContent = !add ? "Save this résumé"
     : wiz.step === 1 ? (adopt ? "Name this board" : "Next")
-    : wiz.step === 2 ? (wiz.tex ? "Looks right, next" : "Skip for now")
-    : "Create and open";
+    : wiz.step === 2 ? (wiz.tex ? "Looks right, next" : has ? "Keep the current résumé" : "Skip for now")
+    : first ? "Save my profile" : "Create and open";
 }
 function openWizard(mode) {
   if (demoGuard()) return;
   $("#menu").hidden = true;
-  Object.assign(wiz, { mode, step: mode === "add" ? 1 : 2, tex: "", busy: false });
+  Object.assign(wiz, { mode, step: mode === "resume" ? 2 : 1, tex: "", busy: false, prefs: null });
   $("#uwiz-form").reset();
-  $("#uwiz-adopt-row").hidden = !!(state.users && state.users.current);
+  $("#uwiz-adopt-row").hidden = mode === "first" || !!(state.users && state.users.current);
+  if (mode === "first") wizPrefill();
   wizScoreLabel();
   wizNote("");
   wizResumeView("drop");
   wizRender();
   $("#uwiz").hidden = false;
-  (mode === "add" ? $("#uwiz-name") : $("#uwiz-drop")).focus();
+  (mode === "resume" ? $("#uwiz-drop") : $("#uwiz-name")).focus();
+}
+// A board that is being named already has preferences: the ones it has been
+// searching with. They are shown to be confirmed, and everything the three
+// questions do not cover (keywords, caps) is carried over untouched.
+async function wizPrefill() {
+  try {
+    const r = await fetch(api("/preferences"), { headers: auth.header() });
+    if (!r.ok) return;
+    const p = await r.json();
+    if (wiz.mode !== "first" || $("#uwiz").hidden) return;
+    wiz.prefs = p;
+    if (!$("#uwiz-titles").value) $("#uwiz-titles").value = (p.titles || []).join(", ");
+    if (!$("#uwiz-locations").value) $("#uwiz-locations").value = (p.locations || []).join(", ");
+    if (!$("#uwiz-notes").value) $("#uwiz-notes").value = (p.notes || "").trim();
+    $("#uwiz-remote").checked = !!p.remote_only;
+    if (p.min_match_score) { $("#uwiz-score").value = p.min_match_score; wizScoreLabel(); }
+  } catch { /* the questions simply start empty */ }
 }
 function closeWizard() {
   if (wiz.busy && !confirm("Still working. Close anyway?")) return;
@@ -4536,9 +4576,10 @@ async function wizSubmit(e) {
     return;
   }
   const name = $("#uwiz-name").value.trim();
-  const adopt = $("#uwiz-adopt").checked;
+  const first = wiz.mode === "first";
+  const adopt = !first && $("#uwiz-adopt").checked;
   if (wiz.step === 1) {
-    if (!name) { wizNote("Give them a name first.", true); $("#uwiz-name").focus(); return; }
+    if (!name) { wizNote(first ? "Enter your name first." : "Give them a name first.", true); $("#uwiz-name").focus(); return; }
     const gh = $("#uwiz-github").value.trim();
     if (gh && !/^https:\/\/github\.com\/[A-Za-z0-9-]+\/?$/.test(gh)) {
       wizNote("The GitHub link should look like https://github.com/their-handle.", true);
@@ -4550,8 +4591,8 @@ async function wizSubmit(e) {
     wiz.step = 3; wizRender(); $("#uwiz-titles").focus(); return;
   }
   const body = { name, github: $("#uwiz-github").value.trim() };
-  if (adopt) body.adopt_current = true;
-  else {
+  if (adopt || first) body.adopt_current = true;
+  if (!adopt) {
     const titles = wizList("#uwiz-titles");
     if (!titles.length) {
       wizNote("Add at least one job title, so the search knows what to look for.", true);
@@ -4560,14 +4601,16 @@ async function wizSubmit(e) {
     }
     if (wiz.tex) body.resume_tex = wiz.tex;
     body.preferences = {
+      ...(first && wiz.prefs ? wiz.prefs : {}),
       titles, locations: wizList("#uwiz-locations"), remote_only: $("#uwiz-remote").checked,
       min_match_score: Number($("#uwiz-score").value), notes: $("#uwiz-notes").value.trim(),
-      max_new_per_run: 15,
     };
+    if (!body.preferences.max_new_per_run) body.preferences.max_new_per_run = 15;
   }
   // Opened now, inside the click: a tab opened after the wait is blocked as a pop-up.
-  const tab = adopt ? null : window.open("about:blank", `appliedin-${name}`);
-  wiz.busy = true; wizRender(); wizNote(adopt ? "Naming this board…" : "Creating…");
+  const here = adopt || first;
+  const tab = here ? null : window.open("about:blank", `appliedin-${name}`);
+  wiz.busy = true; wizRender(); wizNote(here ? "Saving…" : "Creating…");
   const made = await post("/users", body);
   if (!made || made.ok === false) {
     wiz.busy = false; wizRender();
@@ -4575,10 +4618,11 @@ async function wizSubmit(e) {
     wizNote((made && made.error) || "Could not create them.", true);
     return;
   }
-  if (adopt) {
+  if (here) {
     wiz.busy = false;
     closeWizard();
-    toast(`This board now belongs to ${made.user}.`);
+    toast(first ? `Welcome, ${made.user}. This board is yours.`
+      : `This board now belongs to ${made.user}.`);
     await loadUsers();
     pollStats();
     return;
@@ -4604,7 +4648,7 @@ async function openUser(name) {
   if (demoGuard()) return;
   const row = name === "default" ? null : (state.users.users || []).find((u) => u.name === name);
   const running = name === "default" ? state.users.default?.running : row?.running;
-  const who = name === "default" ? "the default board" : name;
+  const who = name === "default" ? "the unnamed board" : name;
   // The whole page says what is happening: this tab is about to leave, and a
   // board that has to start can take minutes. A toast in the corner did not
   // explain a page that then sat still.
@@ -4619,7 +4663,7 @@ async function openUser(name) {
 }
 async function stopUser(name) {
   if (demoGuard()) return;
-  if (!confirm(`Stop ${name === "default" ? "the default board" : `${name}'s board`}? Anything it is applying to right now is cut off.`)) return;
+  if (!confirm(`Stop ${name === "default" ? "the unnamed board" : `${name}'s board`}? Anything it is applying to right now is cut off.`)) return;
   if (took(await post(`/users/${encodeURIComponent(name)}/stop`))) toast("Stopped.");
   loadUsers();
 }
@@ -6991,6 +7035,7 @@ function wire() {
   document.addEventListener("click", closePop);
   $("#btn-add-user").addEventListener("click", (e) => { e.stopPropagation(); closePop(); openWizard("add"); });
   $("#userpop-add").addEventListener("click", () => { closePop(); openWizard("add"); });
+  $("#userpop-first").addEventListener("click", () => { closePop(); openWizard("first"); });
   $("#userpop-resume").addEventListener("click", () => { closePop(); openWizard("resume"); });
   // The guided window.
   $("#uwiz-form").addEventListener("submit", wizSubmit);

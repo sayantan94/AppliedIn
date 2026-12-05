@@ -2769,6 +2769,7 @@ def create_app() -> FastAPI:
                             "that do not belong to its port, so it cannot be named "
                             "from here. Nothing was changed."}
                 who = _users.create(str(body.get("name") or ""), adopt_port=port,
+                                    resume_tex=str(body.get("resume_tex") or ""),
                                     github=str(body.get("github") or ""))
             else:
                 who = _users.create(str(body.get("name") or ""),

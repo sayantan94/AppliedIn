@@ -4865,3 +4865,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 /* A company that failed: its name stays whole and the reason gives way. */
 .sr-row.sr-row-note { grid-template-columns: max-content minmax(0, 1fr) 52px; }
 .sr-row.sr-row-note .sr-none { max-width: none; }
+
+/* A board nobody has claimed yet: the button asks for it. */
+.users-btn.users-unset { border-color: var(--run); color: var(--run); }
+.uwiz-hint[hidden] { display: none; }

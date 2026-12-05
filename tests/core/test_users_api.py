@@ -220,3 +220,23 @@ def test_the_default_board_is_started_by_its_port_not_by_a_name(monkeypatch, tmp
     monkeypatch.setattr(subprocess, "run", run)
     assert users.start(users.resolve("default")) == {"status": "started"}
     assert seen["cmd"][-2:] == ["--port", "8787"] and "--user" not in seen["cmd"]
+
+
+def test_setting_up_your_profile_names_this_board_and_keeps_what_it_had(api):
+    """The first-run window: the board in front of you gets a name, the résumé
+    and preferences given, and stays where it is."""
+    routes, started, tmp = api
+    (tmp / ".local" / "facts.md").write_text("answers from before")
+    got = routes[("/users", "POST")]({
+        "name": "Sam", "adopt_current": True, "resume_tex": GOOD,
+        "preferences": {"titles": ["Platform Engineer"], "exclude_keywords": ["intern"]}})
+    assert got["ok"] and got["user"] == "sam" and started == []
+    who = users.get("sam")
+    assert who.local_dir == ".local" and who.redis_db == 0
+    assert (tmp / ".local" / "resume" / "base.tex").read_text() == GOOD
+    assert (tmp / ".local" / "facts.md").read_text() == "answers from before"
+    import yaml
+
+    own = yaml.safe_load((tmp / ".local" / "config" / "preferences.yaml").read_text())
+    assert own["titles"] == ["Platform Engineer"] and own["exclude_keywords"] == ["intern"]
+    assert routes[("/users", "GET")]()["current"] == "sam"

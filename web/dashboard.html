@@ -58,6 +58,7 @@
               <div class="userpop-t">Boards</div>
               <ul class="userpop-list" id="userpop-list"></ul>
               <div class="userpop-foot">
+                <button type="button" class="userpop-act" id="userpop-first" hidden>Set up your profile</button>
                 <button type="button" class="userpop-act" id="userpop-add">+ Add a person</button>
                 <button type="button" class="userpop-act" id="userpop-resume">Change this board's résumé
                   <span class="userpop-state" id="userpop-resume-state"></span></button>
@@ -590,7 +591,7 @@
         </ol>
 
         <section class="uwiz-step" data-step="1">
-          <label class="uwiz-label" for="uwiz-name">Their name</label>
+          <label class="uwiz-label" for="uwiz-name" id="uwiz-name-label">Their name</label>
           <input type="text" id="uwiz-name" autocomplete="off" maxlength="31" placeholder="alex">
           <p class="uwiz-hint">Just a short label for their board, like a first name.</p>
           <label class="uwiz-label" for="uwiz-github">GitHub profile <span class="uwiz-opt">optional</span></label>
@@ -604,9 +605,11 @@
         </section>
 
         <section class="uwiz-step" data-step="2" hidden>
+          <p class="uwiz-hint" id="uwiz-has-resume" hidden>This board already has a
+            résumé. Drop a new one to replace it, or keep the one it has.</p>
           <div id="uwiz-drop" class="uwiz-drop" tabindex="0" role="button"
             aria-label="Choose a résumé file">
-            <strong>Drop their résumé here, or click to choose</strong>
+            <strong id="uwiz-drop-title">Drop their résumé here, or click to choose</strong>
             <span>A PDF is fine. LaTeX (.tex) works too.</span>
           </div>
           <input type="file" id="uwiz-file" accept=".pdf,.tex,application/pdf,text/x-tex" hidden>
@@ -624,7 +627,7 @@
         </section>
 
         <section class="uwiz-step" data-step="3" hidden>
-          <label class="uwiz-label" for="uwiz-titles">Job titles they want</label>
+          <label class="uwiz-label" for="uwiz-titles" id="uwiz-titles-label">Job titles they want</label>
           <input type="text" id="uwiz-titles" autocomplete="off"
             placeholder="Software Engineer, Backend Engineer">
           <p class="uwiz-hint">Separate with commas. Close variants are matched for you.</p>
