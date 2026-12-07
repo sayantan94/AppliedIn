@@ -47,17 +47,16 @@ career-board[hidden] { display:none; }
 .cb-page .cb-list { max-height:600px; }
 .cb-job .cb-why { color:var(--fg); font-size:12px; line-height:1.5; }
 @media(max-width:600px) { .cb-heading { align-items:flex-start; flex-wrap:wrap; } .cb-interest-box .cb-toolbar { align-items:stretch; flex-direction:column; } .cb-heading h2 { font-size:18px; } }
-/* Search has one primary action; the pipeline retains its existing controls. */
-.career-search-page .deck-actions > button,
-.career-search-page .deck-actions > .act-arrow,
-.career-search-page #disco > button,
-.career-search-page .deck-help,
-.career-search-page #prep-progress,
-.career-search-page #breakdown,
+/* The header (Discover, Prepare, the status bar) stays put on every view:
+   hiding it on the search pages made the whole page jump each time the owner
+   moved between Fresh and a search. Only the scan read-outs, which belong to
+   the pipeline, step aside. */
 .career-search-page #scan-results,
 .career-search-page #scan-finished,
 .career-search-page #scan-now { display:none !important; }
-.career-search-page .workbar-right > :not(#prefmgr):not(#co-filter):not(#search):not(#refresh-btn) { display:none; }
+/* Every way of finding jobs shares one toolbar, so switching between them
+   does not reflow the row above the results. */
+.find-page .workbar-right > :not(#prefmgr):not(#co-filter):not(#search):not(#refresh-btn) { display:none; }
 .career-search-page #pane { display:none; }
 /* Clip rounded edges without creating a scroll container that breaks sticky actions. */
 .career-search-page .work { overflow:clip; }

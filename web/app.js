@@ -954,6 +954,7 @@ function renderTabs() {
   });
   if (finding) placeFindPill();
   document.body.classList.toggle("career-search-page", searching);
+  document.body.classList.toggle("find-page", finding);
   document.body.classList.toggle("cosign-page", INDEX_VIEWS.includes(state.tab));
   document.body.classList.toggle("steering-page", state.tab === "steering");
   $("#search").placeholder = state.tab === "career-ops" ? "Filter results…" : "Search company or role…";
@@ -969,7 +970,9 @@ function renderTabs() {
   $("#nav-more")?.classList.toggle("active", !!secondary[state.tab]);
   placeTabPill();  // after the active classes change, so it measures the new tab
   // The Logs tab is the roomy version of the live rail — hide the rail there.
-  $(".board").classList.toggle("logs-open", state.tab === "logs" || searching);
+  // Every way of finding jobs gets the full width: the five sources share one
+  // layout, so moving between them changes the results and nothing else.
+  $(".board").classList.toggle("logs-open", state.tab === "logs" || finding);
   $("#tab-n-apps").textContent = state.apps.length;
   const needs = state.apps.filter((a) => a.status === "needs_human").length;
   const stuck = state.apps.filter(isStuck).length;
@@ -6044,6 +6047,14 @@ function wire() {
     renderTabs();
     renderPane();
     enterFindView(prev, next);
+    // A new view starts at its top, with the tabs in sight. Scrolled past them,
+    // the old position landed somewhere arbitrary in a page of another height;
+    // above them, nothing moves.
+    if (prev !== next) {
+      const bar = $("#tabs");
+      const top = bar ? bar.getBoundingClientRect().top + window.scrollY - 12 : 0;
+      if (window.scrollY > top) window.scrollTo({ top, behavior: "instant" });
+    }
   };
   window.addEventListener("resize", () => { placeFindPill(); placeTabPill(); });
   $("#tabs")?.addEventListener("scroll", placeTabPill, {passive: true});
@@ -6054,24 +6065,14 @@ function wire() {
     if (more) { more.open = false; if (more.contains(t)) more.querySelector("summary").focus(); }
     selectView(t.dataset.tab === "find-jobs" ? state.findView : t.dataset.tab);
   });
-  let tregWindow;
   window.addEventListener("hashchange", () => {
     if (location.hash === "#treg" && state.tab !== "treg") selectView("treg");
   });
+  // Treg switches in place like every other source. It used to open its own
+  // popup window, the one view that left the board.
   $("#find-jobs-views").addEventListener("click", e => {
     const button = e.target.closest("[data-find-view]");
     if (!button) return;
-    if (button.dataset.findView === "treg" && window.name !== "appliedin-treg" && state.tab !== "treg") {
-      const url = new URL(location.href);
-      url.searchParams.delete("job");
-      url.hash = "treg";
-      if (!tregWindow || tregWindow.closed) {
-        tregWindow = window.open(url.href, "appliedin-treg", "popup,width=1280,height=900");
-      } else {
-        tregWindow.location.hash = "treg";
-      }
-      if (tregWindow) { tregWindow.focus(); return; }
-    }
     selectView(button.dataset.findView);
   });
 
