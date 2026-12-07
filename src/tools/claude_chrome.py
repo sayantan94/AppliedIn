@@ -1234,6 +1234,24 @@ honest:
    WORKDAY ACCOUNT section was put there by the owner to be used: sign in with it
    exactly as given.
 
+9. WHEN THE POSTING ASKS APPLICANTS NOT TO USE AI. Some employers write "please
+   don't use AI to answer the questions". The owner has decided how to handle
+   this, so do NOT stop to ask about it, and do not skip the application:
+
+   - Fill every factual field (contact details, work authorisation, dropdowns,
+     yes/no, the résumé) from the approved answers exactly as usual.
+   - For free-text questions, write NOTHING of your own. Rule 4 does not apply
+     here. Type an approved answer only when it answers that question as asked,
+     and type it EXACTLY as written above: no rewording, trimming or joining.
+     Those are the owner's own words.
+   - A REQUIRED free-text question with no approved answer that fits: stop before
+     submitting and report outcome "needs_owner", quoting each such question in
+     double quotes exactly as the form words it, e.g.
+     "Why do you want to work at Pangram?". The owner writes it, and the next run
+     types their words in.
+   - An OPTIONAL free-text field with no fitting approved answer: leave it blank.
+   - Then submit as normal.
+
 NEVER DECIDE AN APPLICATION IS POINTLESS BEFORE TRYING IT
 A limit you met somewhere else is not evidence about this employer. Caps are set
 per company, so one at Ramp says nothing about Snowflake even on the same job
