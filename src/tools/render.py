@@ -78,6 +78,14 @@ def sanitize_latex(tex: str) -> str:
     # so this match is never a real command (\newcommand etc. keep their
     # letters). Whole-document: the artifact lands inside preamble macros too.
     tex = re.sub(r"\\n(?![a-zA-Z])", "\n", tex)
+    # Control characters (a stray \x02 inside "SDLC Practices") are not text in
+    # any résumé, and XeTeX halts on them: "Text line contains an invalid character".
+    tex = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", tex)
+    # A line break with extra space, `\\[4pt]`, written with one backslash too
+    # many: `\\\[4pt]` is a line break followed by `\[`, which opens display math
+    # and fails at the next `\end{center}` ("invalid in math mode"). No résumé
+    # has display math, so the extra backslash is never intended.
+    tex = re.sub(r"(?<!\\)\\\\\\\[", r"\\\\[", tex)
 
     marker = "\\begin{document}"
     at = tex.find(marker)

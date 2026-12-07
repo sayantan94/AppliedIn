@@ -2521,9 +2521,24 @@ def create_app() -> FastAPI:
     @app.get("/verify-pending")
     def verify_pending():
         """Jobs whose browser session is sitting waiting for a code."""
+        from core import mail_codes
         from core.verification import Verification
 
-        return {"waiting": Verification(make_stores(settings).tracking.r).pending()}
+        stores = make_stores(settings)
+        return {"waiting": Verification(stores.tracking.r).pending(),
+                "mail": mail_codes.public(stores.secrets)}
+
+    @app.post("/actions/mail-codes")
+    def set_mail_codes(body: dict):
+        """Connect (or disconnect) the mailbox codes are read from."""
+        from core import mail_codes
+
+        body, secrets = body or {}, make_stores(settings).secrets
+        if body.get("remove"):
+            mail_codes.remove(secrets)
+            return {"ok": True, **mail_codes.public(secrets)}
+        return mail_codes.save(secrets, str(body.get("email") or ""),
+                               str(body.get("app_password") or ""), str(body.get("host") or ""))
 
     @app.post("/actions/skip/{pk:path}")
     def skip(pk: str):

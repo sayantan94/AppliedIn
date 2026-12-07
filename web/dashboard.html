@@ -255,6 +255,22 @@
                   <div class="menu-field-note mono" id="m-workday-accounts-t"></div>
                   <ul class="wd-accounts" id="m-workday-accounts"></ul>
                 </form>
+                <button class="menu-item" id="m-mail"
+                  title="Some portals email a one-time code mid-application. Connect the inbox they go to and the code is read and typed for you.">
+                  <span>Read emailed codes</span>
+                  <span class="menu-state mono" id="m-mail-state">off</span>
+                </button>
+                <form class="menu-field" id="m-mail-form" hidden>
+                  <div class="menu-field-note">The inbox applications go out from. Read only: nothing is marked read or deleted.</div>
+                  <input type="email" id="m-mail-email" autocomplete="off" placeholder="you@gmail.com" aria-label="Email address">
+                  <input type="password" id="m-mail-pw" autocomplete="off" placeholder="App password" aria-label="App password">
+                  <div class="menu-field-note">Gmail: create one at <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">myaccount.google.com/apppasswords</a> (needs 2-step verification). Not your normal password.</div>
+                  <div class="menu-field-row">
+                    <span class="menu-field-note mono" id="m-mail-note"></span>
+                    <button type="button" class="btn" id="m-mail-remove">Disconnect</button>
+                    <button type="submit" class="btn">Connect</button>
+                  </div>
+                </form>
                 <div class="settings-menu-group">Preferences &amp; appearance</div><button class="menu-item" id="m-shared-prefs">Shared job preferences <span aria-hidden="true">›</span></button><button class="menu-item" id="m-company-prefs">Company preferences <span aria-hidden="true">›</span></button>
                 <button class="menu-item" id="m-theme">
                   <span>Theme</span>

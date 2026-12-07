@@ -698,6 +698,15 @@ function renderMenuState() {
     wd.className = "menu-state mono " + (state.workday ? "on" : "");
     $("#m-workday-pw-form").hidden = !state.workday;
   }
+  const mail = $("#m-mail-state");
+  if (mail) {
+    const m = state.mail || {};
+    mail.textContent = m.enabled ? "on" : "off";
+    mail.className = "menu-state mono " + (m.enabled ? "on" : "");
+    $("#m-mail-note").textContent = m.enabled ? `reading ${m.email}` : "";
+    $("#m-mail-remove").disabled = !m.enabled;
+    if (m.enabled && !$("#m-mail-email").value) $("#m-mail-email").value = m.email;
+  }
   $("#m-theme-state").textContent = document.documentElement.dataset.theme === "light" ? "light" : "dark";
 }
 
@@ -5309,8 +5318,58 @@ async function loadVerify() {
     const r = await fetch(api("/verify-pending"), { headers: auth.header() })
       .then((x) => x.json());
     state.verifying = (r && r.waiting) || [];
+    if (r && r.mail) state.mail = r.mail;
   } catch { return; }
   renderVerify();
+  renderMenuState();
+}
+
+/* The mailbox codes are read from. Set up once, ahead of time: during a wait
+   there are nine minutes, which is no time to go and create an app password. */
+async function saveMail(e) {
+  e.preventDefault();
+  if (demoGuard()) return;
+  const email = $("#m-mail-email").value.trim();
+  const pw = $("#m-mail-pw").value.trim();
+  if (!email || !pw) { toast("Enter the email address and its app password."); return; }
+  $("#m-mail-note").textContent = "checking…";
+  const r = await post("/actions/mail-codes", { email, app_password: pw });
+  if (r && r.ok) {
+    state.mail = r;
+    $("#m-mail-pw").value = "";
+    toast(`Connected. Codes sent to ${r.email} are now read and typed for you.`);
+  } else toast((r && r.error) || "Could not connect that mailbox.");
+  renderMenuState();
+}
+async function removeMail() {
+  if (demoGuard()) return;
+  const r = await post("/actions/mail-codes", { remove: true });
+  if (r && r.ok) { state.mail = r; toast("Disconnected. Codes go back to being typed by you."); }
+  renderMenuState();
+}
+function openMailSetup() {
+  const menu = $("#menu");
+  if (menu) { menu.hidden = false; $("#menu-btn")?.setAttribute("aria-expanded", "true"); }
+  $("#m-mail-form").hidden = false;
+  $("#m-mail-email").focus();
+}
+
+/* A wait the owner might not be looking at. The bar is no use if the board is
+   in a background tab, so say it once in the tab title and, if allowed, as a
+   system notification. Not when the mailbox will answer it anyway. */
+const _announced = new Set();
+function announceWaits(rows) {
+  const fresh = rows.filter((v) => !v.answered && !_announced.has(v.pk));
+  fresh.forEach((v) => _announced.add(v.pk));
+  const waiting = rows.some((v) => !v.answered);
+  const base = document.title.replace(/^Code needed · /, "");
+  document.title = waiting ? `Code needed · ${base}` : base;
+  if (!fresh.length || (state.mail && state.mail.enabled) || !("Notification" in window)) return;
+  if (Notification.permission === "granted") {
+    fresh.forEach((v) => new Notification("AppliedIn needs a code",
+      { body: `${v.company || "An application"} emailed a verification code. Type it on the board.`,
+        tag: `verify-${v.pk}` }));
+  }
 }
 
 function renderVerify() {
@@ -5319,7 +5378,9 @@ function renderVerify() {
   // Answered waits stay visible while the session has not collected the code:
   // "I typed it and nothing happened" is exactly the state worth showing.
   const rows = (state.verifying || []).filter((v) => !v.answered || v.unseen_s > 90);
+  announceWaits(rows);
   if (!rows.length) { host.hidden = true; host.innerHTML = ""; return; }
+  const mail = state.mail || {};
   // What is being typed, and where. This bar is rebuilt on every queue refresh
   // (after any action, on gate events, every 3s with Browser controls open), and
   // each rebuild used to empty the code box mid-entry, inside a nine minute
@@ -5348,7 +5409,10 @@ function renderVerify() {
       ? (gone ? "The code is ready but the browser has stopped checking for it."
               : "Code sent. The browser picks it up on its next look.")
       : (gone ? `No sign of the browser for ${Math.round(v.unseen_s)}s. It may have given up.`
-              : `is waiting for the verification code it was emailed. About ${left} min left.`);
+              : mail.enabled
+                ? `is waiting for an emailed code. Checking ${esc(mail.email)} for it; you can also type it. About ${left} min left.`
+                : `is waiting for the verification code it was emailed. About ${left} min left.
+                   <button class="vf-link" data-act="mail-setup">Read codes from email automatically</button>`);
     return `<div class="vf-row${gone ? " vf-stale" : ""}">
       <span class="vf-dot"></span>
       <span class="vf-msg">${v.answered || gone ? "" : `<b>${esc(v.company || "An application")}</b> `}${state}</span>
@@ -6575,6 +6639,16 @@ function wire() {
   });
 
   $("#verify-bar").addEventListener("click", (e) => {
+    // The owner is here and answering: a good moment to ask whether the next
+    // wait may notify them when the board is in a background tab.
+    if ("Notification" in window && Notification.permission === "default") {
+      Notification.requestPermission().catch(() => {});
+    }
+    if (e.target.closest("[data-act='mail-setup']")) {
+      e.stopPropagation();
+      openMailSetup();
+      return;
+    }
     const btn = e.target.closest("[data-act='verify-send']");
     if (btn) sendVerifyCode(btn.dataset.pk);
   });
@@ -7233,6 +7307,14 @@ function wire() {
   $("#m-mode").addEventListener("click", () => { toggleMode(); closeMenu(); });
   $("#m-workday").addEventListener("click", () => { toggleWorkday(); });
   $("#m-workday-pw-form").addEventListener("submit", saveWorkdayPassword);
+  $("#m-mail").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const form = $("#m-mail-form");
+    form.hidden = !form.hidden;
+    if (!form.hidden) $("#m-mail-email").focus();
+  });
+  $("#m-mail-form").addEventListener("submit", saveMail);
+  $("#m-mail-remove").addEventListener("click", removeMail);
   $("#m-workday-pw-show").addEventListener("click", toggleWorkdayPwShown);
   $("#m-workday-pw-reset").addEventListener("click", resetWorkdayPassword);
   $("#m-theme").addEventListener("click", () => {

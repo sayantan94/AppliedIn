@@ -554,6 +554,27 @@ def _heartbeat_loop() -> None:
         time.sleep(10)
 
 
+def _mail_code_loop() -> None:
+    """Hand a waiting browser its emailed code without the owner copying it.
+
+    Does nothing (no mailbox connection at all) unless a session is waiting
+    and the owner has connected a mailbox; see core/mail_codes.py."""
+    from core import mail_codes
+
+    stores, failing = make_stores(), ""
+    while True:
+        pause = 10
+        try:
+            if mail_codes.check_once(stores):
+                log.info("verification code read from email")
+            failing = ""
+        except Exception as exc:  # noqa: BLE001 — a mailbox hiccup must not kill the loop
+            if str(exc) != failing:
+                log.warning("could not read verification codes from email: %s", exc)
+            failing, pause = str(exc), 60
+        time.sleep(pause)
+
+
 def _claim_instance() -> None:
     """Refuse to start on a Redis database another running instance owns.
 
@@ -612,6 +633,7 @@ def main() -> None:
     threading.Thread(target=_worker_loop, daemon=True, name="evaluate").start()
     threading.Thread(target=_apply_loop, daemon=True, name="apply").start()
     threading.Thread(target=_heartbeat_loop, daemon=True, name="heartbeat").start()
+    threading.Thread(target=_mail_code_loop, daemon=True, name="mail-codes").start()
     log.info("dashboard: http://127.0.0.1:%d", WEB_PORT)
     try:
         serve(port=WEB_PORT)

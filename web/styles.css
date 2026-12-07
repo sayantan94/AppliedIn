@@ -3286,6 +3286,13 @@ button.ps-head:hover { background: var(--card-2); }
 }
 .vf-go:hover { background: var(--scan-deep); border-color: var(--scan-deep); }
 
+.vf-link {
+  display: inline; margin-left: 6px; padding: 0; border: 0; background: none;
+  color: var(--scan-deep, var(--scan)); font: inherit; text-decoration: underline;
+  cursor: pointer;
+}
+#m-mail-form input { width: 100%; box-sizing: border-box; margin: 4px 0; }
+
 @media (prefers-reduced-motion: reduce) { .vf-dot { animation: none } }
 
 /* The company select on the add-a-role panel. Matches the text inputs beside it
