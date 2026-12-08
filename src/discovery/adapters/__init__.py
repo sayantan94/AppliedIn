@@ -24,6 +24,7 @@ class ATSAdapter(Protocol):
 
 from .ashby import AshbyAdapter  # noqa: E402
 from .greenhouse import GreenhouseAdapter  # noqa: E402
+from .jibe import JibeAdapter  # noqa: E402
 from .lever import LeverAdapter  # noqa: E402
 from .smartrecruiters import SmartRecruitersAdapter  # noqa: E402
 from .workday import WorkdayAdapter  # noqa: E402
@@ -36,6 +37,7 @@ ADAPTERS: dict[str, ATSAdapter] = {
         AshbyAdapter(),
         SmartRecruitersAdapter(),
         WorkdayAdapter(),
+        JibeAdapter(),
     )
 }
 

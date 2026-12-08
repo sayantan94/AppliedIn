@@ -275,6 +275,23 @@ def _board_owner(ats: str, slug: str, payload: object,
     return ""
 
 
+def _jibe(page_url: str, page_html: str, client: httpx.Client) -> AtsMatch | None:
+    """An iCIMS Jibe career site: the page names Jibe and its own host answers
+    /api/jobs with a job list. Both, so a page that merely mentions the word is
+    not taken for a feed that 404s on every run."""
+    if not re.search(r"\bjibe\b", page_html, re.I):
+        return None
+    parsed = urlparse(page_url)
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    try:
+        r = client.get(f"{origin}/api/jobs", params={"page": 1, "limit": 1}, timeout=15)
+        if r.status_code == 200 and isinstance((r.json() or {}).get("jobs"), list):
+            return AtsMatch("jibe", origin)
+    except (httpx.HTTPError, ValueError):
+        return None
+    return None
+
+
 def resolve(careers_url: str, client: httpx.Client | None = None,
             name: str = "") -> AtsMatch:
     """Resolve a career-page URL to an AtsMatch; CRAWL if unrecognized."""
@@ -290,6 +307,9 @@ def resolve(careers_url: str, client: httpx.Client | None = None,
             embedded = detect_from_page(resp.text)
             if embedded:
                 return embedded
+            jibe = _jibe(str(resp.url), resp.text, client)
+            if jibe:
+                return jibe
         except httpx.HTTPError as exc:
             log.warning("could not fetch %s for ATS detection: %s", careers_url, exc)
 
