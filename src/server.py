@@ -2591,7 +2591,10 @@ def create_app() -> FastAPI:
         if name not in acp.ENGINES:
             return {"ok": False, "error": f"Unknown engine {name!r}."}
         if body.get("logout"):
-            acp.logout(name)
+            try:
+                acp.logout(name)
+            except acp.OwnLogin as exc:
+                return {"ok": False, "error": str(exc)}
             return {"ok": True, **acp.status(name)}
         if not acp.status(name).get("installed"):
             return {"ok": False, "error": f"Install the {acp.ENGINES[name].cli} CLI first."}

@@ -6,15 +6,19 @@ already signed in to: Claude Code or Codex, each behind its published ACP
 adapter. No API key is involved; the agent runs on the board owner's own
 subscription.
 
-Isolation is the point of the layout. A board's agents live under its own
-directory, ``<local_dir>/agents``:
+Whose login answers depends on the board. The primary board (the unnamed one,
+``.local``) is the owner's: it uses the Claude Code and Codex sessions the owner
+is already signed in to, with nothing to set up. Every named board (``--user``)
+keeps its own under its own directory, ``<local_dir>/agents``:
 
-  claude/   CLAUDE_CONFIG_DIR: that board's Claude login, settings and history
+  claude/   CLAUDE_CONFIG_DIR: that board's Claude login
   codex/    CODEX_HOME: that board's Codex login and config
-  work/     the empty working directory every session starts in
+  work/     the empty working directory every session starts in (all boards)
 
-so one board never reuses another's login, memory, history or files, and none of
-them touches the owner's personal ``~/.claude`` or ``~/.codex``. The agent
+so one board never reuses another's login, memory, history or files. Nothing
+here ever writes into ``~/.claude`` or ``~/.codex``, and the primary board's
+sessions load none of the owner's own settings, hooks, MCP servers or plugins
+and are not saved to the owner's history. The agent
 process gets an environment built from an allowlist (no API keys, no paths to
 other boards), every conversation is a fresh ACP session that is closed when the
 answer arrives (one job's résumé never sits in the context of the next), and the
@@ -127,36 +131,74 @@ def agents_dir() -> Path:
     return (Path(get_settings().local_dir) / "agents").resolve()
 
 
-def home(engine: str) -> Path:
-    return agents_dir() / engine
+def personal() -> bool:
+    """True on the primary board: the owner's own, the one with no user name.
+    It answers with the owner's existing Claude Code and Codex sign-ins."""
+    from .config import get_settings
+
+    return not (get_settings().user or "").strip()
+
+
+def home(engine: str) -> Path | None:
+    """The board's own config directory for `engine`, or None on the primary
+    board, which uses the CLI's default (the owner's own sign-in)."""
+    return None if personal() else agents_dir() / engine
 
 
 def workdir() -> Path:
     return agents_dir() / "work"
 
 
-def prepare(engine: str) -> Path:
-    """Create the board's directory for `engine` and write its locked-down config.
-    Idempotent; the config is rewritten each time so an edit cannot loosen it."""
-    h = home(engine)
-    h.mkdir(parents=True, exist_ok=True)
+def prepare(engine: str) -> Path | None:
+    """Create the working directory and, on a named board, its own config
+    directory with the locked-down config. Idempotent; the config is rewritten
+    each time so an edit cannot loosen it. Never writes into the owner's
+    ``~/.claude`` or ``~/.codex``: the primary board's lockdown travels with each
+    session instead (`_session_meta`, CODEX_CONFIG)."""
     workdir().mkdir(parents=True, exist_ok=True)
+    locked = json.dumps(_CLAUDE_SETTINGS, indent=2) + "\n"
     if engine == "claude":
-        locked = json.dumps(_CLAUDE_SETTINGS, indent=2) + "\n"
-        (h / "settings.json").write_text(locked)
-        # Again as the working directory's project settings, so the lockdown
-        # holds whichever settings sources the adapter loads.
         (workdir() / ".claude").mkdir(exist_ok=True)
         (workdir() / ".claude" / "settings.json").write_text(locked)
+    h = home(engine)
+    if h is None:
+        return None
+    h.mkdir(parents=True, exist_ok=True)
+    if engine == "claude":
+        (h / "settings.json").write_text(locked)
     elif engine == "codex":
         (h / "config.toml").write_text(_toml(_CODEX_CONFIG))
     return h
 
 
+def _codex_overrides() -> dict:
+    """The Codex lockdown, plus every MCP server and plugin the config in use
+    declares switched off. On the primary board that is the owner's own
+    ``~/.codex/config.toml``, read and left exactly as it is."""
+    cfg = json.loads(json.dumps(_CODEX_CONFIG))
+    h = home("codex")
+    # The adapter's environment never carries CODEX_HOME through, so the primary
+    # board's Codex reads the default ~/.codex.
+    path = (h if h is not None else Path.home() / ".codex") / "config.toml"
+    try:
+        import tomllib
+
+        declared = tomllib.loads(path.read_text())
+    except (OSError, ValueError):
+        declared = {}
+    cfg["mcp_servers"] = {name: {"enabled": False}
+                          for name in (declared.get("mcp_servers") or {})}
+    cfg["plugins"] = {name: {"enabled": False} for name in (declared.get("plugins") or {})}
+    cfg["notify"] = []
+    return cfg
+
+
 def _base_env(engine: str) -> dict[str, str]:
     """An allowlist of the environment plus the board's own config directory."""
     env = {k: v for k, v in os.environ.items() if k in _ENV_ALLOW}
-    env[ENGINES[engine].home_var] = str(home(engine))
+    h = home(engine)
+    if h is not None:
+        env[ENGINES[engine].home_var] = str(h)
     return env
 
 
@@ -173,7 +215,7 @@ def agent_env(engine: str) -> dict[str, str]:
     if engine == "codex":
         env["INITIAL_AGENT_MODE"] = "read-only"
         env["NO_BROWSER"] = "1"
-        env["CODEX_CONFIG"] = json.dumps(_CODEX_CONFIG)
+        env["CODEX_CONFIG"] = json.dumps(_codex_overrides())
     return env
 
 
@@ -197,7 +239,7 @@ def status(engine: str) -> dict:
     spec = ENGINES[engine]
     prepare(engine)
     out = {"engine": engine, "label": spec.label, "installed": bool(shutil.which(spec.cli)),
-           "signed_in": False, "account": ""}
+           "signed_in": False, "account": "", "own_login": personal()}
     if not out["installed"]:
         return out
     env = _base_env(engine)
@@ -236,8 +278,15 @@ def start_login(engine: str) -> subprocess.Popen:
                             start_new_session=True)
 
 
+class OwnLogin(RuntimeError):
+    """The primary board uses the owner's own sign-in; it is not the board's to end."""
+
+
 def logout(engine: str) -> None:
     spec = ENGINES[engine]
+    if personal():
+        raise OwnLogin(f"This board uses your own {spec.label} sign-in. Sign out in "
+                       f"{spec.label} itself if you mean to.")
     cmd = [spec.cli, "auth", "logout"] if engine == "claude" else [spec.cli, "logout"]
     subprocess.run(cmd, env=_base_env(engine), capture_output=True, timeout=30)
     close_all()
@@ -401,8 +450,13 @@ def _session_meta(engine: str) -> dict:
     which is stronger than any deny list."""
     if engine == "claude":
         return {"_meta": {"claudeCode": {"options": {
-            "tools": [], "promptSuggestions": False}}}}
-    return {}
+            "tools": [], "promptSuggestions": False,
+            # None of the account's own settings, hooks or MCP servers, and no
+            # transcript left in its history: on the primary board that config
+            # is the owner's personal ~/.claude.
+            "settingSources": [], "strictMcpConfig": True, "persistSession": False}}}}
+    # Codex: an ephemeral thread, never written to the account's history.
+    return {"_meta": {"codex": {"ephemeral": True}}}
 
 
 def _rpc_error(engine: str, err: dict) -> Exception:

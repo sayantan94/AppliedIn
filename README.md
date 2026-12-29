@@ -105,17 +105,19 @@ APPLIEDIN_ENGINE=claude        # or codex; `api` uses OPENAI_API_KEY instead
 APPLIEDIN_APPLY_MODE=gated
 ```
 
-Each board signs its engine in once, from the dashboard (Settings → AI engine →
-Sign in) or the terminal:
+Your own board (the primary, unnamed one) uses the Claude Code and Codex you are
+already signed in to: nothing to do. Each other board signs its engine in once,
+from the dashboard (Settings → AI engine → Sign in) or the terminal:
 
 ```bash
 ./appliedin login --user alex                  # Claude
 ./appliedin login --user alex --engine codex   # Codex
 ```
 
-The sign-in is that board's alone. It lives in `.local-alex/agents/`, never in
-your personal `~/.claude` or `~/.codex`, and another board on the same machine
-cannot see it, its history, or its files. Switch between Claude and Codex at any
+That sign-in is the board's alone (you can use your own account for it). It lives
+in `.local-alex/agents/`, and another board on the same machine cannot see it, its
+history, or its files. The pipeline never writes to your `~/.claude` or `~/.codex`
+and leaves nothing in your Claude or Codex history. Switch between Claude and Codex at any
 time from Settings → AI engine.
 
 `gated` is the safe default: roles are scored and resumes are tailored, but

@@ -64,16 +64,27 @@ Protocol: Claude Code (`APPLIEDIN_ENGINE=claude`, the default) or Codex
 client and `core/acp_llm.py` the LiteLLM provider `acp/<engine>` that every
 existing call goes through.
 
-**Each board signs in on its own.** Its agents keep their login, settings and
-history under `.local-<name>/agents/{claude,codex}` (`CLAUDE_CONFIG_DIR`,
-`CODEX_HOME`), start in an empty `agents/work`, get an allowlisted environment
-with no API keys, and run every task in a fresh session that is closed after.
-The agent's own tools are switched off (Claude: `tools: []`; Codex: no shell,
-read-only sandbox) and every permission request is refused. One board never
-sees another's account, memory or files. Do not point two boards at one config
-directory, and do not put `CLAUDE_CODE_OAUTH_TOKEN` in the shared `.env`.
+**The primary board is the owner's.** The unnamed board (`.local`) uses the
+Claude Code and Codex the owner is already signed in to: nothing to set up. Its
+sessions load none of the owner's settings, hooks, MCP servers or plugins
+(Claude: `settingSources: []`, `strictMcpConfig`; Codex: every declared server
+and plugin switched off in `CODEX_CONFIG`) and are not saved to the owner's
+history (`persistSession: false`, ephemeral Codex threads). Nothing ever writes
+into `~/.claude` or `~/.codex`, and the board cannot sign the owner out.
 
-The human signs each board in once, under Settings → AI engine, or with
+**Every named board signs in on its own.** Its agents keep their login under
+`.local-<name>/agents/{claude,codex}` (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), so one
+board never sees another's account, memory or files. The owner may sign a named
+board in with their own account; it is still a separate sign-in. Do not point
+two boards at one config directory, and do not put `CLAUDE_CODE_OAUTH_TOKEN` in
+the shared `.env`.
+
+On every board, each task runs in a fresh session in an empty `agents/work`,
+closed after, with an allowlisted environment and no API keys. The agent's own
+tools are switched off (Claude: `tools: []`; Codex: no shell, read-only
+sandbox) and every permission request is refused.
+
+A named board signs in once, under Settings → AI engine, or with
 `./appliedin login --user NAME [--engine codex]`. The dashboard switches
 engines live. Node 20+ is needed: the adapters run through `npx`, pinned in
 `core/acp.py`.

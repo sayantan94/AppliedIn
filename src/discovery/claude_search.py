@@ -28,12 +28,13 @@ def subscription_env() -> dict[str, str]:
         for key, value in os.environ.items()
         if not key.startswith(("ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_USE_")) and key not in blocked
     }
-    # The board's own Claude login (core.acp), never the owner's personal one or
-    # another board's: the search runs as whoever signed this board in.
+    # The board's own Claude login (core.acp): the owner's own on the primary
+    # board, the board's own directory on a named one, never another board's.
     from core import acp
 
     acp.prepare("claude")
-    env["CLAUDE_CONFIG_DIR"] = str(acp.home("claude"))
+    if (own := acp.home("claude")) is not None:
+        env["CLAUDE_CONFIG_DIR"] = str(own)
     env["ENABLE_CLAUDEAI_MCP_SERVERS"] = "false"
     return env
 

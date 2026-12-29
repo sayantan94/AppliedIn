@@ -598,13 +598,18 @@ def main(argv: list[str] | None = None) -> None:
         from core import acp
 
         if args.logout:
-            acp.logout(args.engine)
+            try:
+                acp.logout(args.engine)
+            except acp.OwnLogin as exc:
+                print(json.dumps({"status": "refused", "error": str(exc)}, indent=2))
+                return
         elif not args.status:
             acp.prepare(args.engine)
             # Interactive: the CLI opens the browser and may ask to paste a code.
             subprocess.run(acp.login_cmd(args.engine), env=acp._base_env(args.engine),
                            cwd=str(acp.workdir()))
-        out = {**acp.status(args.engine), "config_dir": str(acp.home(args.engine))}
+        out = {**acp.status(args.engine),
+               "config_dir": str(acp.home(args.engine) or f"your own {args.engine} sign-in")}
         if instance:
             out["instance"] = instance
         print(json.dumps(out, indent=2, default=str))

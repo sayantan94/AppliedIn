@@ -5373,15 +5373,20 @@ function renderEngine() {
   const list = $("#m-engine-list");
   const e = state.engine;
   if (!list || !e) return;
+  const own = (e.engines || []).some((g) => g.own_login);
+  $("#m-engine-intro").textContent = own
+    ? "Your board: it uses the Claude and Codex you are already signed in to. Other boards sign in on their own and never see yours."
+    : "This board signs in on its own. Another board on this machine never sees this sign-in, its history, or its files.";
   const rows = (e.engines || []).map((g) => {
     const on = e.active === g.engine;
-    const who = g.signed_in ? (g.account ? `signed in · ${esc(g.account)}` : "signed in")
+    const mine = g.own_login ? "your own sign-in" : "signed in";
+    const who = g.signed_in ? (g.account ? `${mine} · ${esc(g.account)}` : mine)
                             : (g.installed ? "not signed in" : `install the ${g.engine} CLI`);
     return `<div class="engine-row${on ? " on" : ""}">
       <span class="engine-name">${ENGINE_LABEL[g.engine] || esc(g.engine)}</span>
       <span class="menu-field-note mono">${who}</span>
       ${g.signed_in
-        ? `<button type="button" class="btn" data-engine-out="${g.engine}">Sign out</button>
+        ? `${g.own_login ? "" : `<button type="button" class="btn" data-engine-out="${g.engine}">Sign out</button>`}
            <button type="button" class="btn${on ? " primary" : ""}" data-engine-use="${g.engine}" ${on ? "disabled" : ""}>${on ? "In use" : "Use"}</button>`
         : `<button type="button" class="btn" data-engine-in="${g.engine}" ${g.installed ? "" : "disabled"}>Sign in</button>`}
     </div>`;

@@ -46,6 +46,32 @@ def test_each_board_has_its_own_agent_directories(monkeypatch, tmp_path):
         assert ".claude" not in a[e].parts and ".codex" not in a[e].parts  # never the owner's
 
 
+def test_the_primary_board_uses_the_owners_own_sign_in_and_never_writes_to_it(
+        monkeypatch, tmp_path):
+    monkeypatch.setattr(acp, "personal", lambda: True)
+    fake_home = tmp_path / "home"
+    (fake_home / ".codex").mkdir(parents=True)
+    original = ('[mcp_servers.node_repl]\ncommand = "node"\n'
+                '[plugins."browser@openai-bundled"]\nenabled = true\n')
+    (fake_home / ".codex" / "config.toml").write_text(original)
+    monkeypatch.setattr(acp.Path, "home", lambda: fake_home)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/elsewhere")
+    for eng in acp.ENGINES:
+        assert acp.home(eng) is None
+        assert acp.prepare(eng) is None
+        assert acp.ENGINES[eng].home_var not in acp.agent_env(eng)   # the CLI default
+    assert (fake_home / ".codex" / "config.toml").read_text() == original
+    over = json.loads(acp.agent_env("codex")["CODEX_CONFIG"])
+    assert over["mcp_servers"] == {"node_repl": {"enabled": False}}
+    assert over["plugins"] == {"browser@openai-bundled": {"enabled": False}}
+    opts = acp._session_meta("claude")["_meta"]["claudeCode"]["options"]
+    assert opts["settingSources"] == [] and opts["persistSession"] is False
+    assert opts["strictMcpConfig"] is True and opts["tools"] == []
+    assert acp._session_meta("codex") == {"_meta": {"codex": {"ephemeral": True}}}
+    with pytest.raises(acp.OwnLogin):
+        acp.logout("claude")
+
+
 def test_the_agent_inherits_no_keys_and_no_other_board(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-secret")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-secret")

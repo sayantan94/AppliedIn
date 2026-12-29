@@ -166,5 +166,8 @@ def _isolate_agent_dirs(tmp_path, monkeypatch):
         from core import acp
 
         monkeypatch.setattr(acp, "agents_dir", lambda: tmp_path / "agents")
+        # A named board by default: the primary board uses the owner's own
+        # ~/.claude and ~/.codex, which no test may read or sign out of.
+        monkeypatch.setattr(acp, "personal", lambda: False)
     except Exception:  # noqa: BLE001
         pass
