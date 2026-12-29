@@ -247,7 +247,16 @@ def run_job(pk: str, stores: Any = None, *, prepare_only: bool = False) -> dict:
     emit("running", pk=pk, detail=f"{row.get('title','')} @ {row.get('company','')}",
          url=row.get("jd_url"))
     try:
-        result = _run(_run_job_async(pk, row, stores, prepare_only=prepare_only))
+        try:
+            result = _run(_run_job_async(pk, row, stores, prepare_only=prepare_only))
+        except Exception as exc:
+            # Nothing was tailored, so the job goes back to Found with the reason
+            # rather than sitting in Tailoring until the next restart: a model
+            # that was unreachable or not signed in says nothing about the job.
+            if (stores.tracking.get(pk) or {}).get("status") == "tailoring":
+                stores.tracking.set_status(pk, Status.FOUND, fail_kind="model",
+                                           fail_reason=str(exc)[:300])
+            raise
         # Career Ops always uses the review graph: it must finish scoring and
         # produce a real PDF before an explicit Apply-selected request advances.
         # The authorization is persisted before the first worker sees the row.

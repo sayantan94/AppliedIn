@@ -161,6 +161,11 @@ class Settings(BaseSettings):
     # board never sees another's account or history (core.acp). The dashboard
     # can switch it live (Settings → AI engine). Env: APPLIEDIN_ENGINE.
     engine: str = "claude"
+    # Whose sign-in the engine uses. "shared" (default): the Claude Code and
+    # Codex already signed in on this machine, for every board, with nothing to
+    # set up. "board": each named board signs in on its own (core.acp).
+    # Env: APPLIEDIN_AGENT_LOGIN.
+    agent_login: str = "shared"
 
     # LLM, when engine is "api". Every stage runs OpenAI by default — one key to
     # get started, and one model that is cheap enough to score and tailor a whole backlog. Any stage

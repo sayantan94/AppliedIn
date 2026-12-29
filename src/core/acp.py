@@ -6,10 +6,9 @@ already signed in to: Claude Code or Codex, each behind its published ACP
 adapter. No API key is involved; the agent runs on the board owner's own
 subscription.
 
-Whose login answers depends on the board. The primary board (the unnamed one,
-``.local``) is the owner's: it uses the Claude Code and Codex sessions the owner
-is already signed in to, with nothing to set up. Every named board (``--user``)
-keeps its own under its own directory, ``<local_dir>/agents``:
+Every board answers with the Claude Code and Codex already signed in on this
+machine: nothing to set up. (With APPLIEDIN_AGENT_LOGIN=board, each named board
+keeps a sign-in of its own instead, under ``<local_dir>/agents``:)
 
   claude/   CLAUDE_CONFIG_DIR: that board's Claude login
   codex/    CODEX_HOME: that board's Codex login and config
@@ -132,11 +131,23 @@ def agents_dir() -> Path:
 
 
 def personal() -> bool:
-    """True on the primary board: the owner's own, the one with no user name.
-    It answers with the owner's existing Claude Code and Codex sign-ins."""
+    """True when this board answers with the Claude Code and Codex already
+    signed in on this machine, which is every board unless
+    APPLIEDIN_AGENT_LOGIN=board gives named boards a sign-in of their own.
+
+    Sharing the sign-in shares nothing else: every task is a fresh session that
+    is never saved, started in the board's own empty directory, loading none of
+    the account's settings, hooks, MCP servers or plugins. One board's résumé or
+    jobs never reach another board's agent."""
     from .config import get_settings
 
-    return not (get_settings().user or "").strip()
+    return uses_machine_login(get_settings())
+
+
+def uses_machine_login(s: Any) -> bool:
+    if (getattr(s, "agent_login", "") or "").strip().lower() != "board":
+        return True
+    return not (getattr(s, "user", "") or "").strip()
 
 
 def home(engine: str) -> Path | None:
@@ -259,6 +270,10 @@ def status(engine: str) -> dict:
             out["account"] = text.splitlines()[0] if out["signed_in"] and text else ""
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         out["error"] = str(exc)
+    if out["signed_in"]:
+        from . import acp_llm
+
+        acp_llm._REFUSED.pop(engine, None)
     return out
 
 

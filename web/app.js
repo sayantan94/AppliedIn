@@ -5375,11 +5375,11 @@ function renderEngine() {
   if (!list || !e) return;
   const own = (e.engines || []).some((g) => g.own_login);
   $("#m-engine-intro").textContent = own
-    ? "Your board: it uses the Claude and Codex you are already signed in to. Other boards sign in on their own and never see yours."
+    ? "Uses the Claude and Codex already signed in on this computer. Every task is a fresh, unsaved session, so no board sees another's jobs or résumé."
     : "This board signs in on its own. Another board on this machine never sees this sign-in, its history, or its files.";
   const rows = (e.engines || []).map((g) => {
     const on = e.active === g.engine;
-    const mine = g.own_login ? "your own sign-in" : "signed in";
+    const mine = g.own_login ? "signed in on this computer" : "signed in";
     const who = g.signed_in ? (g.account ? `${mine} · ${esc(g.account)}` : mine)
                             : (g.installed ? "not signed in" : `install the ${g.engine} CLI`);
     return `<div class="engine-row${on ? " on" : ""}">

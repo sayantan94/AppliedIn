@@ -173,3 +173,64 @@ def test_replies_are_read_as_calls_json_or_text():
     assert json.loads(content) == {"score": 8, "note": "a } brace"}
     assert acp_llm.parse("  just text ", None, None) == ("just text", [])
     assert acp_llm.parse('{"tool_calls": []}', tools, None) == ("", [])
+
+
+def test_a_board_that_is_not_signed_in_is_asked_once_and_shown(monkeypatch):
+    """A sign-in refusal is not retried, and lands on the dashboard banner."""
+    from core import flags
+
+    calls, noted = [], []
+
+    def refuse(engine, blocks):
+        calls.append(engine)
+        raise acp.NotSignedIn("Claude is not signed in for this board.")
+
+    monkeypatch.setattr(acp, "ask", refuse)
+    monkeypatch.setattr(flags, "note_llm_error", lambda where, msg: noted.append(msg))
+    monkeypatch.setattr(litellm, "num_retries", 4)
+    monkeypatch.setattr(acp_llm, "_REFUSED", {})
+    acp_llm.install()
+    with pytest.raises(litellm.AuthenticationError):
+        litellm.completion(model="acp/claude", messages=[{"role": "user", "content": "x"}])
+    assert calls == ["claude"]
+    assert noted and "not signed in" in noted[0]
+
+
+def test_a_run_that_cannot_reach_the_model_goes_back_to_found(monkeypatch):
+    from agent import run
+    from core.models import Status
+
+    class Tracking:
+        def __init__(self):
+            self.row = {"pk": "acme#1", "status": "found", "title": "SWE", "company": "Acme"}
+
+        def get(self, pk):
+            return dict(self.row)
+
+        def set_status(self, pk, status, **attrs):
+            self.row.update(status=getattr(status, "value", status), **attrs)
+
+    stores = type("S", (), {"tracking": Tracking()})()
+    monkeypatch.setattr(run, "_claim", lambda pk, s: True)
+    monkeypatch.setattr(run, "_release", lambda pk, s: None)
+    monkeypatch.setattr("core.events.emit", lambda *a, **k: None)
+
+    def boom(coro):
+        coro.close()
+        raise litellm.AuthenticationError(message="not signed in", llm_provider="acp",
+                                          model="acp/claude")
+
+    monkeypatch.setattr(run, "_run", boom)
+    with pytest.raises(litellm.AuthenticationError):
+        run.run_job("acme#1", stores)
+    assert stores.tracking.row["status"] == Status.FOUND.value
+    assert stores.tracking.row["fail_kind"] == "model"
+
+
+def test_every_board_uses_this_computers_sign_in_unless_told_otherwise():
+    from core.config import Settings
+
+    for user, login, expect in [("alex", "shared", True), ("", "shared", True),
+                                ("alex", "board", False), ("", "board", True)]:
+        assert acp.uses_machine_login(Settings(user=user, agent_login=login)) is expect
+    assert Settings().agent_login == "shared"

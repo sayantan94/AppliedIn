@@ -98,27 +98,22 @@ Installs Python 3.12, the project dependencies, and the local tooling it can
 detect. `./appliedin` is the only script you need: `start` runs setup for you
 whenever the dependencies have moved.
 
-### 2. Choose and sign in the AI engine
+### 2. Choose the AI engine
 
 ```dotenv
 APPLIEDIN_ENGINE=claude        # or codex; `api` uses OPENAI_API_KEY instead
 APPLIEDIN_APPLY_MODE=gated
 ```
 
-Your own board (the primary, unnamed one) uses the Claude Code and Codex you are
-already signed in to: nothing to do. Each other board signs its engine in once,
-from the dashboard (Settings → AI engine → Sign in) or the terminal:
+Every board uses the Claude Code and Codex you are already signed in to on this
+computer: nothing to set up. Each board still runs its own agent and every task
+its own fresh, unsaved session, so no board sees another's jobs, résumé or
+history, and nothing is written to your `~/.claude` or `~/.codex`. Switch between
+Claude and Codex at any time from Settings → AI engine.
 
-```bash
-./appliedin login --user alex                  # Claude
-./appliedin login --user alex --engine codex   # Codex
-```
-
-That sign-in is the board's alone (you can use your own account for it). It lives
-in `.local-alex/agents/`, and another board on the same machine cannot see it, its
-history, or its files. The pipeline never writes to your `~/.claude` or `~/.codex`
-and leaves nothing in your Claude or Codex history. Switch between Claude and Codex at any
-time from Settings → AI engine.
+Running boards for other people on their own accounts? Set
+`APPLIEDIN_AGENT_LOGIN=board` and sign each one in:
+`./appliedin login --user alex [--engine codex]`.
 
 `gated` is the safe default: roles are scored and resumes are tailored, but
 nothing is submitted until you approve it.

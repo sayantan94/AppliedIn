@@ -226,7 +226,11 @@ class AcpLLM(CustomLLM):
                    acompletion=None, litellm_params=None, logger_fn=None, headers=None,
                    timeout=None, client=None):
         blocks, tools, rf = self._prepare(messages, optional_params)
-        text = acp.ask(_engine_of(model), blocks)
+        _check_refused(_engine_of(model), model)
+        try:
+            text = acp.ask(_engine_of(model), blocks)
+        except acp.NotSignedIn as exc:
+            raise _signed_out(model, exc) from exc
         content, calls = parse(text, tools, rf)
         return _response(model, content, calls, model_response)
 
@@ -235,9 +239,40 @@ class AcpLLM(CustomLLM):
                           acompletion=None, litellm_params=None, logger_fn=None, headers=None,
                           timeout=None, client=None):
         blocks, tools, rf = self._prepare(messages, optional_params)
-        text = await acp.aask(_engine_of(model), blocks)
+        _check_refused(_engine_of(model), model)
+        try:
+            text = await acp.aask(_engine_of(model), blocks)
+        except acp.NotSignedIn as exc:
+            raise _signed_out(model, exc) from exc
         content, calls = parse(text, tools, rf)
         return _response(model, content, calls, model_response)
+
+
+# engine -> (until, message): a board found signed out stays refused briefly, so
+# LiteLLM's own retries (it retries even authentication errors) fail at once
+# instead of starting a new agent session each time.
+_REFUSED: dict[str, tuple[float, str]] = {}
+REFUSAL_HOLD_S = 30.0
+
+
+def _check_refused(engine: str, model: str) -> None:
+    until, msg = _REFUSED.get(engine, (0.0, ""))
+    if time.monotonic() < until:
+        raise litellm.AuthenticationError(message=msg, llm_provider=PROVIDER, model=model)
+
+
+def _signed_out(model: str, exc: acp.NotSignedIn) -> Exception:
+    """A board with no sign-in is an authentication failure, not an outage:
+    LiteLLM must not retry it (four retries of a refusal only delay the
+    message), and the dashboard shows it at the top so the owner can sign in."""
+    try:
+        from . import flags
+
+        flags.note_llm_error("AI engine", str(exc))
+    except Exception:  # the banner is best-effort; the error still surfaces
+        pass
+    _REFUSED[_engine_of(model)] = (time.monotonic() + REFUSAL_HOLD_S, str(exc))
+    return litellm.AuthenticationError(message=str(exc), llm_provider=PROVIDER, model=model)
 
 
 _handler = AcpLLM()
