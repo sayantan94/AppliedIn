@@ -1,9 +1,12 @@
 """Per-job output folder — a human-browsable record of each application.
 
-For every job the pipeline runs, we drop a timestamped folder under ``output/``
-holding the fetched JD, the tailored résumé (.tex + .pdf when it rendered), and
-a short job.md. Git-ignored; purely for you to inspect what the pipeline
+For every job the pipeline runs, we drop a timestamped folder under the board's
+own ``<local_dir>/output/`` holding the fetched JD, the tailored résumé (.tex +
+.pdf when it rendered), and a short job.md. Git-ignored; purely for you to inspect what the pipeline
 produced. One folder per job run, named by time + company + job id.
+
+Per board, not per checkout: one folder shared by every board on the machine put
+one person's job descriptions and résumés beside another's.
 """
 
 from __future__ import annotations
@@ -16,7 +19,10 @@ from core.logging import get_logger
 
 log = get_logger(__name__)
 
-_ROOT = Path(__file__).resolve().parents[2] / "output"
+def _root() -> Path:
+    from core.config import get_settings
+
+    return Path(get_settings().local_dir) / "output"
 
 
 def _slug(s: str) -> str:
@@ -35,11 +41,11 @@ def write_job_output(
     pdf: bytes | None = None,
     when: datetime | None = None,
 ) -> Path | None:
-    """Write everything we have for one job into output/<stamp>_<company>_<id>/.
+    """Write everything we have for one job into <local_dir>/output/<stamp>_<company>_<id>/.
     Returns the folder path (or None if writing failed — never fatal)."""
     try:
         stamp = (when or datetime.now()).strftime("%Y-%m-%d_%H%M%S")
-        folder = _ROOT / f"{stamp}_{_slug(company)}_{_slug(pk)}"
+        folder = _root() / f"{stamp}_{_slug(company)}_{_slug(pk)}"
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "job.md").write_text(
             f"# {title or pk}\n\n"

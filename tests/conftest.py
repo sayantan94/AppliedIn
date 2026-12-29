@@ -171,3 +171,15 @@ def _isolate_agent_dirs(tmp_path, monkeypatch):
         monkeypatch.setattr(acp, "personal", lambda: False)
     except Exception:  # noqa: BLE001
         pass
+
+
+@pytest.fixture(autouse=True)
+def _isolate_job_output(tmp_path, monkeypatch):
+    """Job output folders go under a board's own directory; a test run writes
+    them to a temp directory, never into a real board's."""
+    try:
+        from tools import output
+
+        monkeypatch.setattr(output, "_root", lambda: tmp_path / "output")
+    except Exception:  # noqa: BLE001
+        pass
