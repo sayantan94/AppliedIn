@@ -65,9 +65,8 @@ def test_the_primary_board_uses_the_owners_own_sign_in_and_never_writes_to_it(
     assert over["mcp_servers"] == {"node_repl": {"enabled": False}}
     assert over["plugins"] == {"browser@openai-bundled": {"enabled": False}}
     opts = acp._session_meta("claude")["_meta"]["claudeCode"]["options"]
-    assert opts["settingSources"] == [] and opts["persistSession"] is False
+    assert opts["settingSources"] == [] and opts["persistSession"] is True   # resumable
     assert opts["strictMcpConfig"] is True and opts["tools"] == []
-    assert acp._session_meta("codex") == {"_meta": {"codex": {"ephemeral": True}}}
     with pytest.raises(acp.OwnLogin):
         acp.logout("claude")
 
@@ -105,18 +104,47 @@ def test_the_lockdown_is_written_and_rewritten(monkeypatch):
 
 # ── the protocol ─────────────────────────────────────────────────────────────
 
-def test_a_fresh_session_per_call_closed_after_and_tools_refused(fake_agent):
+def test_one_ongoing_session_per_board_resumed_after_a_restart(fake_agent):
     assert acp.ask("claude", "hello") == "plain answer"
     assert acp.ask("claude", "again") == "plain answer"
     rows = _log(fake_agent)
-    sessions = [r["session"] for r in rows if "session" in r]
-    assert sessions == ["s1", "s2"]                                  # no shared context
-    assert [r["closed"] for r in rows if "closed" in r] == ["s1", "s2"]
+    assert [r["session"] for r in rows if "session" in r] == ["s1", "s1"]   # one session
+    assert [r["new"] for r in rows if "new" in r] == ["s1"]
+    assert not [r for r in rows if "closed" in r]                          # kept open
     for r in (r for r in rows if "permission" in r):
         assert r["permission"]["outcome"] == {"outcome": "selected", "optionId": "no"}
     start = next(r for r in rows if "env" in r)
     assert Path(start["cwd"]).resolve() == acp.workdir().resolve()
     assert "OPENAI_API_KEY" not in start["env"]
+    # The board restarts: its agent process is new, its session is not.
+    acp.close_all()
+    acp._conns.clear()
+    assert acp.ask("claude", "after restart") == "plain answer"
+    rows = _log(fake_agent)
+    assert [r["resumed"] for r in rows if "resumed" in r] == ["s1"]
+    assert [r["session"] for r in rows if "session" in r][-1] == "s1"
+    # Each engine has its own session, and forgetting starts a new one.
+    acp.forget_session("claude")
+    acp.ask("claude", "fresh start")
+    assert [r["new"] for r in _log(fake_agent) if "new" in r] == ["s1", "s1"]  # new process
+
+
+def test_a_continuing_task_sends_only_what_is_new_and_a_new_task_all_of_it(fake_agent):
+    acp_llm.install()
+    task = [{"role": "system", "content": "Tailor for ACME"},
+            {"role": "user", "content": "the job at ACME"}]
+    litellm.completion(model="acp/claude/tailor", messages=task)
+    more = task + [{"role": "assistant", "content": "plain answer"},
+                   {"role": "user", "content": "now shorter"}]
+    litellm.completion(model="acp/claude/tailor", messages=more)
+    other = [{"role": "user", "content": "a different job at GLOBEX"}]
+    litellm.completion(model="acp/claude/scorer", messages=other)
+    prompts = [r["prompt"] for r in _log(fake_agent) if "prompt" in r]
+    assert "NEW TASK" in prompts[0] and "ACME" in prompts[0]
+    assert "CONTINUING THE CURRENT TASK" in prompts[1]
+    assert "now shorter" in prompts[1] and "Tailor for ACME" not in prompts[1]
+    assert "NEW TASK" in prompts[2] and "GLOBEX" in prompts[2] and "ACME" not in prompts[2]
+    assert "never carry a company" in prompts[2].lower()
 
 
 def test_a_board_that_is_not_signed_in_says_so(fake_agent, monkeypatch):
@@ -234,3 +262,33 @@ def test_every_board_uses_this_computers_sign_in_unless_told_otherwise():
                                 ("alex", "board", False), ("", "board", True)]:
         assert acp.uses_machine_login(Settings(user=user, agent_login=login)) is expect
     assert Settings().agent_login == "shared"
+
+
+def test_the_model_each_engine_runs_is_read_from_its_session():
+    claude = {"configOptions": [{"id": "model", "category": "model", "currentValue": "default",
+                                 "options": [{"value": "default", "name": "Default",
+                                              "description": "Opus 5.6"},
+                                             {"value": "sonnet", "name": "Sonnet 5.6"}]}]}
+    assert acp.model_of(claude) == {"id": "default", "name": "Opus 5.6"}
+    codex = {"configOptions": [{"id": "model", "currentValue": "gpt-6.3-astra", "options": []}],
+             "models": {"currentModelId": "gpt-6.3-astra[medium]", "availableModels": [
+                 {"modelId": "gpt-6.3-astra[medium]", "name": "6.3 Astra (medium)"}]}}
+    assert acp.model_of(codex) == {"id": "gpt-6.3-astra[medium]", "name": "6.3 Astra (medium)"}
+    assert acp.model_of({}) == {}
+
+
+def test_each_step_records_the_engine_and_model_that_answered(fake_agent, monkeypatch):
+    from core import flags
+
+    store = {}
+    monkeypatch.setattr(flags, "get_flag", lambda name, default="": store.get(name, default))
+    monkeypatch.setattr(flags, "set_flag", lambda name, value: store.__setitem__(name, value))
+    monkeypatch.setattr(acp_llm, "_REFUSED", {})
+    acp_llm.install()
+    litellm.completion(model="acp/claude/tailor", messages=[{"role": "user", "content": "x"}])
+    litellm.completion(model="acp/codex/scorer", messages=[{"role": "user", "content": "x"}])
+    usage = json.loads(store["engine_usage"])
+    assert usage["tailor"]["engine"] == "claude" and usage["scorer"]["engine"] == "codex"
+    assert set(usage) == {"tailor", "scorer"}
+    assert acp_llm._step_of("acp/claude/tailor") == "tailor"
+    assert acp_llm._step_of("claude") == "general"

@@ -155,7 +155,7 @@ def _map_fields(fields: list, facts: dict, company: str, jd_text: str) -> dict:
         "fact that is untrue of the candidate to make it fit.\n"
         "Never map a field to a fact that doesn't answer it."
     )
-    model = get_settings().agent_model("") or "openai/gpt-4.1-mini"
+    model = get_settings().agent_model("fields")
     resp = completion(model=model, messages=messages(prompt),
                       response_format={"type": "json_object"})
     try:

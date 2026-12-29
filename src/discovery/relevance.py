@@ -5,8 +5,8 @@ One LLM call per company over the posting titles: given the candidate's target
 role and soft preferences (preferences.yaml), it returns the postings worth
 sending down the pipeline, understanding role VARIANTS (a "Software Engineer"
 target also fits SDE, Backend/Platform/ML/AI Engineer, …). The deeper stage-2
-score still runs per job later. The model is APPLIEDIN_RELEVANCE_MODEL, else the
-orchestrator default.
+score still runs per job later. The model is the board's ACP agent (step
+"relevance").
 
 Never fail-open: if the screen errors or returns garbage, the postings fall back
 to the deterministic keyword gate (filters.stage1_match). Passing a whole feed

@@ -556,7 +556,6 @@ def create_app() -> FastAPI:
 
     @app.get("/setup-health")
     def setup_health():
-        import os
         import shutil
         checks = []
         from core.config import base_resume_path
@@ -568,24 +567,17 @@ def create_app() -> FastAPI:
                        "Upload your résumé (Settings → Replace résumé) before "
                        "preparing jobs."})
         engine = settings.active_engine()
-        if engine == "api":
-            has_key = bool(os.environ.get("OPENAI_API_KEY")
-                           or getattr(settings, "openai_api_key", ""))
-            checks.append({"name": "Model access", "state": "ready" if has_key else "action",
-                           "detail": "API key configured; validity is checked on use."
-                           if has_key else "Add OPENAI_API_KEY to .env, or sign in to Claude "
-                           "or Codex under Settings → AI engine."})
-        else:
-            from core import acp
+        from core import acp
 
-            st = acp.status(engine)
-            label = acp.ENGINES[engine].label
-            checks.append({"name": "Model access",
-                           "state": "ready" if st.get("signed_in") else "action",
-                           "detail": f"{label} signed in for this board"
-                           + (f" ({st['account']})." if st.get("account") else ".")
-                           if st.get("signed_in") else
-                           f"Sign {label} in for this board under Settings → AI engine."})
+        st = acp.status(engine)
+        label = acp.ENGINES[engine].label
+        checks.append({"name": "Model access",
+                       "state": "ready" if st.get("signed_in") else "action",
+                       "detail": f"{label} signed in on this computer"
+                       + (f" ({st['account']})." if st.get("account") else ".")
+                       if st.get("signed_in") else
+                       f"Sign in to {label} on this computer (run `{acp.ENGINES[engine].cli}` "
+                       "once), then reload."})
         render = bool(shutil.which("tectonic"))
         checks.append({"name": "PDF rendering", "state": "ready" if render else "action",
                        "detail": "PDF renderer installed." if render else
@@ -2559,21 +2551,74 @@ def create_app() -> FastAPI:
     def engine_state():
         """Which AI answers this board, and whether each engine is signed in.
         Each board has its own sign-in (core.acp); nothing here is shared."""
+        import json as _json
+
+        from core import acp
+        from core.acp_llm import STEP_LABELS
+        from core.flags import get_flag
+
+        active = settings.active_engine()
+        try:
+            usage = _json.loads(get_flag("engine_usage", "") or "{}")
+        except ValueError:
+            usage = {}
+        steps = []
+        for key, label in STEP_LABELS.items():
+            used = usage.get(key) or {}
+            if key == "general" and not used:
+                continue
+            steps.append({
+                "step": key, "label": label,
+                # What the next call will use, and what the last one did use.
+                "engine": active,
+                "last_engine": used.get("engine", ""), "last_model": used.get("name")
+                or used.get("model", ""), "last_at": used.get("at", "")})
+        # These two always run on Claude Code, whatever the engine: the browser
+        # agent needs Claude in Chrome, and company search its web tools.
+        steps.append({"step": "apply", "label": "Fill & submit (Chrome)", "engine": "claude",
+                      "fixed": True, "last_model": settings.chrome_model or "Claude default"})
+        steps.append({"step": "search", "label": "Company search", "engine": "claude",
+                      "fixed": True, "last_model": "Claude default"})
+        current = {name: acp.model_info(name) for name in acp.ENGINES}
+        # Before a step has run, ask the active engine's session which model it
+        # runs (no prompt is sent). In the background: the page re-reads.
+        if not current.get(active):
+            import threading
+
+            threading.Thread(target=lambda: _safe_describe(active), daemon=True).start()
+        return {"active": active, "session": acp.session_state(),
+                "engines": [{**acp.status(name), "model": current[name]}
+                            for name in acp.ENGINES],
+                "steps": steps}
+
+    def _safe_describe(name: str) -> None:
         from core import acp
 
-        return {"active": settings.active_engine(),
-                "engines": [acp.status(name) for name in acp.ENGINES]}
+        try:
+            acp.describe(name)
+        except Exception:  # the panel shows "ready" until the first call says more
+            pass
+
+    @app.post("/actions/engine-forget")
+    def engine_forget():
+        """Start this board's next turn in a new session: the agent forgets
+        this user's earlier jobs. Other boards are untouched."""
+        from core import acp
+
+        for name in acp.ENGINES:
+            acp.forget_session(name)
+        return {"ok": True}
 
     @app.post("/actions/engine")
     def set_engine(body: dict):
-        """Switch this board between Claude, Codex, and the API-key models."""
+        """Switch this board between Claude and Codex (both over ACP)."""
         from core import acp
         from core.flags import set_flag
 
         name = str((body or {}).get("engine") or "").strip().lower()
-        if name not in (*acp.ENGINES, "api"):
+        if name not in acp.ENGINES:
             return {"ok": False, "error": f"Unknown engine {name!r}."}
-        if name in acp.ENGINES and not acp.status(name).get("signed_in"):
+        if not acp.status(name).get("signed_in"):
             return {"ok": False, "error": f"Sign {acp.ENGINES[name].label} in for this "
                                           "board first."}
         set_flag("engine", name)

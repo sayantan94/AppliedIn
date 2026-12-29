@@ -13,13 +13,12 @@ Sequential pipeline, each stage the pattern that fits it:
                        run.resume_job -> the apply queue -> run._apply_direct,
                        which is code.
 
-Every stage runs openai/gpt-5-mini unless its own APPLIEDIN_*_MODEL says
-otherwise (core.config.agent_model).
+Every stage runs on the board's ACP agent, Claude Code or Codex, as chosen on
+the dashboard (core.config.agent_model, core.acp_llm).
 """
 
 from __future__ import annotations
 
-import os
 from datetime import UTC
 from pathlib import Path
 
@@ -39,9 +38,7 @@ _SKILLS = Path(__file__).parent / "skills"
 
 
 def _current_model(agent: str = "") -> str:
-    # APPLIEDIN_ADK_MODEL is a blanket override for every agent; otherwise each
-    # agent uses its own model (agent_model) so you can mix & match.
-    return os.environ.get("APPLIEDIN_ADK_MODEL") or get_settings().agent_model(agent)
+    return get_settings().agent_model(agent)
 
 
 class _LiveLiteLlm(LiteLlm):
@@ -353,7 +350,7 @@ tailor_critique = LoopAgent(name="tailor_critique", sub_agents=[tailor, critic],
 
 applier = LlmAgent(
     before_model_callback=before_model,
-    name="applier", model=_model(),
+    name="applier", model=_model("gate"),
     description="Human-gated apply: waits for approval, then submits via the browser.",
     instruction=(
         "This is the final APPLY step, and it is HUMAN-GATED — never submit without "

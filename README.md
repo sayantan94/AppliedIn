@@ -101,15 +101,16 @@ whenever the dependencies have moved.
 ### 2. Choose the AI engine
 
 ```dotenv
-APPLIEDIN_ENGINE=claude        # or codex; `api` uses OPENAI_API_KEY instead
+APPLIEDIN_ENGINE=claude        # or codex
 APPLIEDIN_APPLY_MODE=gated
 ```
 
-Every board uses the Claude Code and Codex you are already signed in to on this
-computer: nothing to set up. Each board still runs its own agent and every task
-its own fresh, unsaved session, so no board sees another's jobs, résumé or
-history, and nothing is written to your `~/.claude` or `~/.codex`. Switch between
-Claude and Codex at any time from Settings → AI engine.
+Every AI step runs over ACP on the Claude Code or Codex you are already signed in
+to on this computer: nothing to set up, and no API key anywhere. Each person's
+board keeps **one ongoing session of its own**, so its agent remembers that
+person's earlier jobs, picks up where it left off after a restart, and never
+sees another board's jobs, résumé or history. The **AI chip** in the header
+switches between Claude and Codex and shows the model each step used.
 
 Running boards for other people on their own accounts? Set
 `APPLIEDIN_AGENT_LOGIN=board` and sign each one in:
@@ -216,7 +217,7 @@ Everything about a user lives in `.local-<name>/`, and the list of users in
 | `.local-alex/resume/base.tex` | the résumé their applications are tailored from |
 | `.local-alex/config/preferences.yaml` | their job preferences |
 | `.local-alex/config/watchlist.yaml` | their companies |
-| `.local-alex/.env` | their settings, layered over the shared `.env`: `APPLIEDIN_GITHUB`, apply mode, models, even a different API key |
+| `.local-alex/.env` | their settings, layered over the shared `.env`: `APPLIEDIN_GITHUB`, apply mode, AI engine |
 | `.local-alex/facts.md` | their approved form answers (created on first run) |
 
 **From the terminal**, the same things:
@@ -620,15 +621,10 @@ The most useful environment variables are:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `APPLIEDIN_ENGINE` | `claude` | `claude` or `codex` (signed in per board, over ACP), or `api` |
-| `OPENAI_API_KEY` | unset | only for `APPLIEDIN_ENGINE=api` |
+| `APPLIEDIN_ENGINE` | `claude` | `claude` or `codex`, both over ACP (switchable from the dashboard) |
 | `APPLIEDIN_APPLY_MODE` | `gated` | `gated`, `auto`, or `assisted` |
 | `APPLIEDIN_AUTO_MIN_SCORE` | `8` | minimum score for automatic submission |
 | `APPLIEDIN_GITHUB` | shipped `github:` line | your GitHub profile, read by the tailor |
-| `APPLIEDIN_ORCHESTRATOR_MODEL` | `openai/gpt-5-mini` | fallback model for agent stages |
-| `APPLIEDIN_TAILOR_MODEL` | orchestrator model | optional tailor override |
-| `APPLIEDIN_CRITIC_MODEL` | orchestrator model | optional critic override |
-| `APPLIEDIN_WRITER_MODEL` | orchestrator model | optional free-text writer override |
 | `APPLIEDIN_REDIS_URL` | `redis://localhost:6379/0` | local tracking and queues |
 | `APPLIEDIN_GATEWAY_PORT` | `8787` | the one port AppliedIn is opened at; each board's own port is internal and assigned for you |
 | `APPLIEDIN_DISCOVER_INTERVAL_SEC` | `21600` | discovery interval in seconds |

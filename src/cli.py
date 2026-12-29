@@ -1,6 +1,6 @@
 """AppliedIn CLI — the one entrypoint, both modes.
 
-    APPLIEDIN_MODE=local  OPENAI_API_KEY=...  appliedin start   # Mac
+    APPLIEDIN_MODE=local  appliedin start   # Mac (AI: Claude Code or Codex over ACP)
     APPLIEDIN_MODE=cloud                          (EventBridge + SQS drive it)
 
 Daemon lifecycle (local):

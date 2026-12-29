@@ -102,7 +102,7 @@ def _default_extractor(html: str, company: str) -> list[JobRecord]:
         f"{html[:_MAX_HTML]}"
     )
     try:
-        resp = completion(model=get_settings().litellm_model,
+        resp = completion(model=get_settings().agent_model("crawler"),
                           messages=messages(prompt))
         text = resp["choices"][0]["message"]["content"]
     except Exception as exc:

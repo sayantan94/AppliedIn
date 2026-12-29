@@ -4896,4 +4896,28 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .engine-row { display: flex; align-items: center; gap: 6px; padding: 4px 0; }
 .engine-row .engine-name { min-width: 58px; font-weight: 600; }
 .engine-row .menu-field-note { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.engine-row.on .engine-name::before { content: "● "; color: var(--accent, currentColor); }
+.engine-row.on .engine-name::before { content: "● "; color: var(--scan); }
+
+/* Header chip: the AI engine, and the model per step. */
+.engine-btn .engine-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--scan); flex: none; }
+.enginepop { width: 360px; }
+.engine-switch { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; padding: 4px 6px 8px; }
+.engine-opt {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+  padding: 7px 9px; border: 1px solid var(--border-2); border-radius: 8px;
+  background: transparent; color: var(--fg); cursor: pointer; text-align: left;
+}
+.engine-opt:hover:not([disabled]) { border-color: var(--muted); }
+.engine-opt.on { border-color: var(--scan); box-shadow: inset 0 0 0 1px var(--scan); }
+.engine-opt[disabled] { opacity: .5; cursor: not-allowed; }
+.engine-opt-name { font-weight: 600; font-size: 13px; }
+.engine-opt-model { font-size: 11px; color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.engine-steps { width: 100%; border-collapse: collapse; font-size: 12px; margin: 0 0 4px; }
+.engine-steps td { padding: 4px 6px; border-top: 1px solid var(--border); vertical-align: top; }
+.engine-steps .es-step { color: var(--fg); white-space: nowrap; }
+.engine-steps .es-model { color: var(--fg); }
+.engine-steps .es-eng { font-weight: 600; }
+.engine-steps .es-when { color: var(--muted); font-size: 11px; white-space: nowrap; text-align: right; }
+#engine-pop-note { padding: 2px 6px 4px; }
+.engine-session { display: flex; align-items: center; gap: 8px; padding: 6px 6px 2px; border-top: 1px solid var(--border); margin-top: 4px; }
+.engine-session .menu-field-note { flex: 1; }

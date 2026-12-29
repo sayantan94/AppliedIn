@@ -702,7 +702,7 @@ function renderMenuState() {
   if (eng && state.engine) {
     const active = state.engine.active;
     const g = (state.engine.engines || []).find((x) => x.engine === active);
-    const ready = active === "api" || (g && g.signed_in);
+    const ready = g && g.signed_in;
     eng.textContent = (ENGINE_LABEL[active] || active).toLowerCase() + (ready ? "" : " · sign in");
     eng.className = "menu-state mono " + (ready ? "on" : "warn");
   }
@@ -2294,6 +2294,8 @@ function viewNeeds() {
     <span>${items.length} waiting on you, in ${present.length} group${present.length === 1 ? "" : "s"}.</span>
     ${approvable ? `<button class="btn btn-amber" data-approve-all="1">
       Approve all ${approvable} ready</button>` : ""}
+    <button class="btn btn-ghost" data-need-skip-all="all"
+      title="Skip every job shown here. Each moves to closed.">Clear all ${items.length}</button>
   </div>
   <nav class="need-jump" aria-label="Jump to a group">${present.map(([kind, title]) =>
     `<a href="#need-${kind}">${esc(title)} <b>${items.filter((r) => needKind(r) === kind).length}</b></a>`).join("")}</nav>`;
@@ -2340,16 +2342,26 @@ async function answerGroup(key, answer) {
   toast(`Answered ${r.answered} application${r.answered === 1 ? "" : "s"}. Saved to your answers.`);
   loadQueue(); loadApps();
 }
+/* Skip every visible job in one group of Needs you, or with kind "all", every
+   visible job in Needs you (Clear all). Each is the same Skip as on its card:
+   the job moves to closed and leaves the apply queue. Filters are respected, so
+   a filtered view clears only what it shows. */
 async function skipNeedKind(kind) {
   if (demoGuard()) return;
-  const rows = visible(state.apps.filter((a) => a.status === "needs_human" && needKind(a) === kind));
-  if (!rows.length || !confirm(`Skip these ${rows.length} jobs? They move to closed.`)) return;
+  const rows = visible(state.apps.filter((a) => a.status === "needs_human"
+                                              && (kind === "all" || needKind(a) === kind)));
+  if (!rows.length) return;
+  const ask = kind === "all"
+    ? `Clear all ${rows.length} from Needs you? Each job is skipped and moves to closed.`
+    : `Skip these ${rows.length} jobs? They move to closed.`;
+  if (!confirm(ask)) return;
   let done = 0;
-  for (const r of rows) {
-    const out = await post(`/actions/skip/${encodeURIComponent(r.pk)}`);
-    if (out && out.ok) done += 1;
+  for (let i = 0; i < rows.length; i += 6) {
+    const outs = await Promise.all(rows.slice(i, i + 6).map((r) =>
+      post(`/actions/skip/${encodeURIComponent(r.pk)}`)));
+    done += outs.filter((o) => o && o.ok).length;
   }
-  toast(`Skipped ${done} of ${rows.length}.`);
+  toast(kind === "all" ? `Cleared ${done} of ${rows.length}.` : `Skipped ${done} of ${rows.length}.`);
   loadQueue(); loadApps();
 }
 
@@ -5360,7 +5372,7 @@ async function removeMail() {
 }
 /* The AI engine. Claude and Codex each sign in per board (their own config
    directory on disk), so the list shows this board's sign-ins and nobody else's. */
-const ENGINE_LABEL = { claude: "Claude", codex: "Codex", api: "API key" };
+const ENGINE_LABEL = { claude: "Claude", codex: "Codex" };
 async function loadEngine() {
   if (DEMO) return;
   try {
@@ -5369,7 +5381,53 @@ async function loadEngine() {
   renderEngine();
   renderMenuState();
 }
+function engineModelName(name) {
+  const g = (state.engine?.engines || []).find((x) => x.engine === name);
+  return (g && g.model && g.model.name) || "";
+}
+/* The header chip and its popover: switch engine, and see which model answers
+   each step. "Last used" is what really answered; before a step has run it
+   shows the engine it will go to. */
+function renderEnginePop() {
+  const e = state.engine;
+  if (!e) return;
+  const active = e.active;
+  const model = engineModelName(active);
+  $("#btn-engine-label").textContent =
+    (ENGINE_LABEL[active] || active) + (model ? ` · ${model}` : "");
+  const sw = $("#engine-switch");
+  if (sw) {
+    const opts = (e.engines || []).map((g) => [g.engine, g.signed_in, g.model?.name || ""]);
+    sw.innerHTML = opts.map(([name, ok, m]) => `
+      <button type="button" class="engine-opt${active === name ? " on" : ""}" data-engine-use="${name}"
+        ${active === name ? 'aria-pressed="true"' : 'aria-pressed="false"'} ${ok ? "" : "disabled"}
+        title="${ok ? "" : "Not signed in on this computer"}">
+        <span class="engine-opt-name">${ENGINE_LABEL[name] || esc(name)}</span>
+        <span class="engine-opt-model mono">${esc(m || (ok ? "ready" : "sign in"))}</span>
+      </button>`).join("");
+  }
+  const rows = (e.steps || []).map((s) => {
+    const eng = s.fixed ? s.engine : (s.last_engine || s.engine);
+    const label = ENGINE_LABEL[eng] || eng;
+    const model = s.last_model || engineModelName(eng);
+    const when = s.fixed ? "always Claude" : (s.last_at ? ago(s.last_at) : "not run yet");
+    return `<tr><td class="es-step">${esc(s.label)}</td>
+      <td class="es-model"><span class="es-eng">${esc(label)}</span>${model ? ` · <span class="mono">${esc(model)}</span>` : ""}</td>
+      <td class="es-when mono">${esc(when)}</td></tr>`;
+  });
+  $("#engine-steps").innerHTML = rows.join("");
+  // The model shows once the session has said; it is asked in the background.
+  if (!model && !state.enginePolled) {
+    state.enginePolled = true;
+    setTimeout(() => { state.enginePolled = false; if (!$("#enginepop").hidden) loadEngine(); }, 5000);
+  }
+  const lastEng = (e.steps || []).find((s) => s.last_engine && s.last_engine !== active && !s.fixed);
+  $("#engine-pop-note").textContent = lastEng
+    ? `Steps last run on ${ENGINE_LABEL[lastEng.last_engine]} switch to ${ENGINE_LABEL[active]} on their next run.`
+    : "";
+}
 function renderEngine() {
+  renderEnginePop();
   const list = $("#m-engine-list");
   const e = state.engine;
   if (!list || !e) return;
@@ -5391,12 +5449,6 @@ function renderEngine() {
         : `<button type="button" class="btn" data-engine-in="${g.engine}" ${g.installed ? "" : "disabled"}>Sign in</button>`}
     </div>`;
   });
-  const apiOn = e.active === "api";
-  rows.push(`<div class="engine-row${apiOn ? " on" : ""}">
-      <span class="engine-name">API key</span>
-      <span class="menu-field-note mono">OPENAI_API_KEY in .env</span>
-      <button type="button" class="btn${apiOn ? " primary" : ""}" data-engine-use="api" ${apiOn ? "disabled" : ""}>${apiOn ? "In use" : "Use"}</button>
-    </div>`);
   list.innerHTML = rows.join("");
 }
 let enginePoll = null;
@@ -7346,6 +7398,28 @@ function wire() {
   });
   pop.addEventListener("keydown", (e) => { if (e.key === "Escape") { closePop(); popBtn.focus(); } });
   document.addEventListener("click", closePop);
+  // The AI engine chip: switch Claude / Codex and see the model per step.
+  const epop = $("#enginepop"), eBtn = $("#btn-engine");
+  const closeEpop = () => { epop.hidden = true; eBtn.setAttribute("aria-expanded", "false"); };
+  eBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeMenu(); closePop();
+    epop.hidden = !epop.hidden;
+    eBtn.setAttribute("aria-expanded", String(!epop.hidden));
+    if (!epop.hidden) loadEngine();
+  });
+  epop.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (e.target.closest("#engine-forget")) {
+      if (demoGuard()) return;
+      if (!confirm("Start a new session for this board? Its agent forgets this person's earlier jobs. Saved answers, résumé and preferences are kept.")) return;
+      post("/actions/engine-forget").then(() => { toast("New session: the next step starts fresh."); loadEngine(); });
+      return;
+    }
+    engineAction(e);
+  });
+  epop.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeEpop(); eBtn.focus(); } });
+  document.addEventListener("click", closeEpop);
   $("#btn-add-user").addEventListener("click", (e) => { e.stopPropagation(); closePop(); openWizard("add"); });
   $("#userpop-add").addEventListener("click", () => { closePop(); openWizard("add"); });
   $("#userpop-first").addEventListener("click", () => { closePop(); openWizard("first"); });

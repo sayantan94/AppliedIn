@@ -68,6 +68,25 @@
             </div>
             <button id="btn-add-user" class="btn btn-primary users-add" type="button"
               title="Add a person. They get a separate instance of their own.">+ Add user</button>
+            <div class="userpop-wrap">
+            <button id="btn-engine" class="btn users-btn engine-btn" type="button" aria-haspopup="true" aria-expanded="false"
+              title="Which AI answers each step on this board. Click to switch between Claude and Codex.">
+              <span class="engine-dot" aria-hidden="true"></span>
+              <span id="btn-engine-label">AI</span>
+              <span class="users-caret" aria-hidden="true">▾</span>
+            </button>
+            <div id="enginepop" class="userpop enginepop" role="dialog" aria-label="AI engine" hidden>
+              <div class="userpop-t">AI engine</div>
+              <div class="engine-switch" id="engine-switch" role="group" aria-label="Choose the AI engine"></div>
+              <div class="userpop-t">Model for each step</div>
+              <table class="engine-steps"><tbody id="engine-steps"></tbody></table>
+              <div class="menu-field-note" id="engine-pop-note"></div>
+              <div class="engine-session">
+                <span class="menu-field-note" id="engine-session-note">One ongoing session for this board: it remembers this person's earlier jobs.</span>
+                <button type="button" class="btn btn-ghost" id="engine-forget">Start a new session</button>
+              </div>
+            </div>
+            </div>
             <span id="paused-pill" class="paused-pill mono" hidden>⏸ paused</span>
             <span id="demo-pill" class="demo-pill mono" hidden>◈ sample data</span>
           </div>

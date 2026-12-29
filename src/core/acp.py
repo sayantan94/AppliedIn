@@ -1,28 +1,29 @@
 """The board's AI engine, reached over ACP (the Agent Client Protocol).
 
 Every model call the pipeline makes (scoring, tailoring, the critic, relevance,
-written answers, résumé import, the crawler) goes to a coding agent the owner is
-already signed in to: Claude Code or Codex, each behind its published ACP
-adapter. No API key is involved; the agent runs on the board owner's own
-subscription.
+written answers, résumé import, the crawler) goes to a coding agent signed in on
+this machine: Claude Code or Codex, each behind its published ACP adapter. There
+is no API-key path.
 
-Every board answers with the Claude Code and Codex already signed in on this
-machine: nothing to set up. (With APPLIEDIN_AGENT_LOGIN=board, each named board
-keeps a sign-in of its own instead, under ``<local_dir>/agents``:)
+ONE ONGOING SESSION PER USER. Each user's board runs its own agent process and
+keeps a single session per engine that every task on that board continues, so
+the agent remembers that user's earlier jobs and answers. The session id is
+saved in the board's own directory and resumed after a restart; turns take
+their place one at a time. Boards never share a process, a session, or a
+working directory:
 
-  claude/   CLAUDE_CONFIG_DIR: that board's Claude login
-  codex/    CODEX_HOME: that board's Codex login and config
-  work/     the empty working directory every session starts in (all boards)
+  <local_dir>/agents/work/                 the board's working directory
+  <local_dir>/agents/<engine>-session.json the board's session, resumed on start
+  <local_dir>/agents/{claude,codex}/       a sign-in of the board's own, only
+                                           with APPLIEDIN_AGENT_LOGIN=board
 
-so one board never reuses another's login, memory, history or files. Nothing
-here ever writes into ``~/.claude`` or ``~/.codex``, and the primary board's
-sessions load none of the owner's own settings, hooks, MCP servers or plugins
-and are not saved to the owner's history. The agent
-process gets an environment built from an allowlist (no API keys, no paths to
-other boards), every conversation is a fresh ACP session that is closed when the
-answer arrives (one job's résumé never sits in the context of the next), and the
-agent's own tools are switched off in its config and refused again here at every
-permission request. The agent is a model, not a worker with a shell.
+By default every board signs in with the Claude Code and Codex already signed in
+on this machine. Sessions load none of the account's settings, hooks, MCP
+servers or plugins, and nothing here writes into ``~/.claude`` or ``~/.codex``
+config. The agent process gets an environment built from an allowlist (no API
+keys, no paths to other boards), and its own tools are switched off in its
+config and refused again here at every permission request. The agent is a
+model, not a worker with a shell.
 """
 
 from __future__ import annotations
@@ -46,7 +47,6 @@ PROTOCOL_VERSION = 1
 # subscription has taken minutes.
 PROMPT_TIMEOUT_S = 600
 START_TIMEOUT_S = 120
-MAX_SESSIONS = 3  # concurrent conversations per engine, per board
 
 
 @dataclass(frozen=True)
@@ -135,8 +135,8 @@ def personal() -> bool:
     signed in on this machine, which is every board unless
     APPLIEDIN_AGENT_LOGIN=board gives named boards a sign-in of their own.
 
-    Sharing the sign-in shares nothing else: every task is a fresh session that
-    is never saved, started in the board's own empty directory, loading none of
+    Sharing the sign-in shares nothing else: each board has its own agent
+    process and its own ongoing session in its own directory, loading none of
     the account's settings, hooks, MCP servers or plugins. One board's résumé or
     jobs never reach another board's agent."""
     from .config import get_settings
@@ -321,9 +321,15 @@ class _Conn:
         self.next_id = 0
         self.pending: dict[int, asyncio.Future] = {}
         self.chunks: dict[str, list[str]] = {}
-        self.sem = asyncio.Semaphore(MAX_SESSIONS)
+        # ONE ongoing session per board and engine: every task continues it, so
+        # the agent remembers this user's earlier work. One prompt at a time.
+        self.turn = asyncio.Lock()
+        self.sid: str | None = None
+        self.sent: list[str] = []    # fingerprints of the task already in context
+        self.compacted = False       # the agent summarised its context since
         self.ready = False
         self.stderr_tail: list[str] = []
+        self.model: dict = {}   # what the agent said it runs: {"id", "name"}
 
     async def start(self) -> None:
         prepare(self.engine)
@@ -400,6 +406,10 @@ class _Conn:
         p = msg.get("params") or {}
         upd = p.get("update") or {}
         if upd.get("sessionUpdate") != "agent_message_chunk":
+            # A compaction summarises what the session held: the next turn must
+            # carry its task in full again rather than only what is new.
+            if p.get("sessionId") == self.sid and "compact" in json.dumps(upd).lower():
+                self.compacted = True
             return
         content = upd.get("content") or {}
         if content.get("type") == "text" and p.get("sessionId") in self.chunks:
@@ -421,12 +431,52 @@ class _Conn:
         await self._send({"jsonrpc": "2.0", "id": rid,
                           "error": {"code": -32601, "message": f"{method} is not offered"}})
 
-    async def ask(self, blocks: list[dict]) -> str:
-        async with self.sem:
-            sess = await asyncio.wait_for(self.request("session/new", {
-                "cwd": str(workdir()), "mcpServers": [], **_session_meta(self.engine)}),
-                START_TIMEOUT_S)
-            sid = sess["sessionId"]
+    async def _session(self) -> str:
+        """This board's ongoing session: resumed from disk after a restart when
+        the agent supports it, else a new one (whose id is then saved)."""
+        if self.sid:
+            return self.sid
+        caps = (getattr(self, "agent_info", None) or {}).get("agentCapabilities") or {}
+        saved = _saved_session(self.engine)
+        params = {"cwd": str(workdir()), "mcpServers": [], **_session_meta(self.engine)}
+        if saved:
+            for method, ok in (("session/resume", (caps.get("sessionCapabilities") or {})
+                                .get("resume") is not None),
+                               ("session/load", bool(caps.get("loadSession")))):
+                if not ok:
+                    continue
+                try:
+                    res = await asyncio.wait_for(
+                        self.request(method, {"sessionId": saved, **params}), START_TIMEOUT_S)
+                    self.sid = saved
+                    self.model = model_of(res or {}) or self.model
+                    log.info("%s: resumed this board's session %s", self.engine, saved)
+                    return saved
+                except (NotSignedIn, TimeoutError):
+                    raise
+                except Exception as exc:  # gone or unsupported: start a new one
+                    log.info("%s: could not resume session %s (%s)", self.engine, saved, exc)
+        sess = await asyncio.wait_for(self.request("session/new", params), START_TIMEOUT_S)
+        self.sid = sess["sessionId"]
+        self.model = model_of(sess) or self.model
+        self.sent = []
+        _save_session(self.engine, self.sid)
+        return self.sid
+
+    async def describe(self) -> dict:
+        """Open (or resume) the session without prompting, to learn the model."""
+        async with self.turn:
+            await self._session()
+        return dict(self.model)
+
+    async def ask(self, build: Any) -> str:
+        """One turn in this board's ongoing session. `build(sent, fresh)` returns
+        (blocks, fingerprints): it sees what the session already holds of the
+        current task, so a continuing task sends only what is new."""
+        async with self.turn:
+            sid = await self._session()
+            blocks, fps = build(list(self.sent), self.compacted)
+            self.compacted = False
             self.chunks[sid] = []
             try:
                 res = await asyncio.wait_for(self.request("session/prompt", {
@@ -437,18 +487,24 @@ class _Conn:
                     raise RuntimeError(f"{ENGINES[self.engine].label} refused the request")
                 if not text.strip() and stop not in ("end_turn", ""):
                     raise RuntimeError(f"{ENGINES[self.engine].label} stopped: {stop}")
+                self.sent = fps
                 return text
             except TimeoutError:
+                self.sent = []
                 await self._send({"jsonrpc": "2.0", "method": "session/cancel",
                                   "params": {"sessionId": sid}})
                 raise TimeoutError(f"{ENGINES[self.engine].label} took over "
                                    f"{PROMPT_TIMEOUT_S}s to answer") from None
+            except NotSignedIn:
+                raise
+            except Exception as exc:
+                self.sent = []
+                if "session" in str(exc).lower() and "not found" in str(exc).lower():
+                    self.sid = None        # the agent lost it: the next turn opens one
+                    _save_session(self.engine, "")
+                raise
             finally:
                 self.chunks.pop(sid, None)
-                try:
-                    await asyncio.wait_for(self.request("session/close", {"sessionId": sid}), 10)
-                except Exception:  # an adapter without session/close forgets it on exit
-                    pass
 
     async def close(self) -> None:
         if self.proc and self.proc.returncode is None:
@@ -459,6 +515,36 @@ class _Conn:
                 self.proc.kill()
 
 
+def model_of(session: dict) -> dict:
+    """The model a new session runs, as the adapter reports it: the `model`
+    config option (Claude: "default" described as e.g. "Opus 5.6"), refined by
+    Codex's `models.currentModelId`, which also carries the reasoning effort."""
+    out: dict = {}
+    for opt in session.get("configOptions") or []:
+        if opt.get("id") != "model" and opt.get("category") != "model":
+            continue
+        cur = str(opt.get("currentValue") or "")
+        chosen = next((o for o in opt.get("options") or [] if o.get("value") == cur), {})
+        name = str(chosen.get("name") or cur)
+        if cur == "default" and chosen.get("description"):
+            name = str(chosen["description"])
+        out = {"id": cur, "name": name}
+        break
+    models = session.get("models") or {}
+    cur = models.get("currentModelId")
+    if cur:
+        named = next((m for m in models.get("availableModels") or []
+                      if m.get("modelId") == cur), {})
+        out = {"id": str(cur), "name": str(named.get("name") or cur)}
+    return out
+
+
+def model_info(engine: str) -> dict:
+    """The model this board's `engine` last reported, or {} before any call."""
+    c = _conns.get(engine)
+    return dict(c.model) if c else {}
+
+
 def _session_meta(engine: str) -> dict:
     """Per-engine session options. Claude's adapter hands `_meta.claudeCode.options`
     to the Agent SDK: an empty tool list leaves the model with no tools at all,
@@ -466,12 +552,51 @@ def _session_meta(engine: str) -> dict:
     if engine == "claude":
         return {"_meta": {"claudeCode": {"options": {
             "tools": [], "promptSuggestions": False,
-            # None of the account's own settings, hooks or MCP servers, and no
-            # transcript left in its history: on the primary board that config
-            # is the owner's personal ~/.claude.
-            "settingSources": [], "strictMcpConfig": True, "persistSession": False}}}}
-    # Codex: an ephemeral thread, never written to the account's history.
-    return {"_meta": {"codex": {"ephemeral": True}}}
+            # None of the account's own settings, hooks or MCP servers. The
+            # session itself IS kept (persistSession), so the board's agent can
+            # resume it after a restart; it is filed under the board's own
+            # working directory, apart from every other board's.
+            "settingSources": [], "strictMcpConfig": True, "persistSession": True}}}}
+    # Codex: a normal (saved) thread, so it can be resumed, under the board's cwd.
+    return {}
+
+
+def _session_file(engine: str) -> Path:
+    return agents_dir() / f"{engine}-session.json"
+
+
+def _saved_session(engine: str) -> str:
+    try:
+        return str(json.loads(_session_file(engine).read_text()).get("id") or "")
+    except (OSError, ValueError):
+        return ""
+
+
+def _save_session(engine: str, sid: str) -> None:
+    try:
+        f = _session_file(engine)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({"id": sid}) + "\n")
+    except OSError:
+        log.warning("could not save the %s session id", engine)
+
+
+def session_state() -> dict:
+    """This board's ongoing session per engine: its id, and if one is open."""
+    out = {}
+    for name in ENGINES:
+        c = _conns.get(name)
+        out[name] = {"id": (c.sid if c and c.sid else _saved_session(name)) or "",
+                     "open": bool(c and c.sid and c.alive())}
+    return out
+
+
+def forget_session(engine: str) -> None:
+    """Start this board's next turn in a new session (the agent forgets)."""
+    _save_session(engine, "")
+    c = _conns.get(engine)
+    if c is not None:
+        c.sid, c.sent = None, []
 
 
 def _rpc_error(engine: str, err: dict) -> Exception:
@@ -513,24 +638,43 @@ async def _conn(engine: str) -> _Conn:
     return c
 
 
-async def _ask(engine: str, blocks: list[dict]) -> str:
+def _builder(prompt: Any) -> Any:
+    """A plain prompt (text or blocks) is a turn of its own, not part of a task."""
+    if callable(prompt):
+        return prompt
+    blocks = [{"type": "text", "text": prompt}] if isinstance(prompt, str) else prompt
+    return lambda sent, fresh: (blocks, [])
+
+
+async def _ask(engine: str, build: Any) -> str:
     c = await _conn(engine)
-    return await c.ask(blocks)
+    return await c.ask(build)
 
 
-def ask(engine: str, prompt: str | list[dict]) -> str:
-    """One fresh conversation with this board's `engine`; returns its reply."""
+def ask(engine: str, prompt: Any) -> str:
+    """A turn in this board's ongoing `engine` session; returns its reply.
+    `prompt` is text, ACP blocks, or a builder (see _Conn.ask)."""
     if engine not in ENGINES:
         raise ValueError(f"unknown engine {engine!r}")
-    blocks = [{"type": "text", "text": prompt}] if isinstance(prompt, str) else prompt
-    fut = asyncio.run_coroutine_threadsafe(_ask(engine, blocks), _get_loop())
+    fut = asyncio.run_coroutine_threadsafe(_ask(engine, _builder(prompt)), _get_loop())
     return fut.result()
 
 
-async def aask(engine: str, prompt: str | list[dict]) -> str:
-    blocks = [{"type": "text", "text": prompt}] if isinstance(prompt, str) else prompt
-    fut = asyncio.run_coroutine_threadsafe(_ask(engine, blocks), _get_loop())
+async def aask(engine: str, prompt: Any) -> str:
+    fut = asyncio.run_coroutine_threadsafe(_ask(engine, _builder(prompt)), _get_loop())
     return await asyncio.wrap_future(fut)
+
+
+async def _describe(engine: str) -> dict:
+    c = await _conn(engine)
+    return await c.describe()
+
+
+def describe(engine: str, timeout: float = 60) -> dict:
+    """The model this board's `engine` session runs, opening the session if
+    needed (no prompt is sent)."""
+    fut = asyncio.run_coroutine_threadsafe(_describe(engine), _get_loop())
+    return fut.result(timeout)
 
 
 def close_all() -> None:

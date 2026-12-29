@@ -55,37 +55,36 @@ refuses API-key auth. Discovery, scoring and tailoring all work without it, so
 this is a warning rather than a blocker. Say which of the two situations they are
 in rather than letting them find out at the first apply.
 
-### 3. The AI engine (no API key)
+### 3. The AI engine: ACP only, no API key
 
-Every model call (scoring, tailoring, the critic, relevance, written answers,
-résumé import, the crawler) goes to a coding agent over ACP, the Agent Client
-Protocol: Claude Code (`APPLIEDIN_ENGINE=claude`, the default) or Codex
-(`codex`). It runs on the person's own subscription. `core/acp.py` holds the
-client and `core/acp_llm.py` the LiteLLM provider `acp/<engine>` that every
-existing call goes through.
+Every model call (relevance, scoring, tailoring, the critic, written answers,
+form fields, résumé import, the crawler) goes to a coding agent over ACP, the
+Agent Client Protocol: Claude Code (`APPLIEDIN_ENGINE=claude`, the default) or
+Codex (`codex`). There is no API-key path and no per-stage model setting; the
+dashboard's AI chip switches engines live and shows the model each step used.
+`core/acp.py` holds the client and `core/acp_llm.py` the LiteLLM provider
+`acp/<engine>/<step>` that every call goes through.
 
-**Every board uses the sign-in already on this machine.** Claude Code and Codex
-as the owner is signed in to them: nothing to set up, on any board. Each board
-still gets its own agent process and ACP connection, and every task its own
-fresh session in the board's own empty `agents/work`, so no board sees another's
-jobs, résumé or history. Sessions load none of the account's settings, hooks,
-MCP servers or plugins (Claude: `settingSources: []`, `strictMcpConfig`; Codex:
-every declared server and plugin switched off in `CODEX_CONFIG`) and are never
-saved (`persistSession: false`, ephemeral Codex threads). Nothing ever writes
-into `~/.claude` or `~/.codex`, and no board can sign the owner out.
+**One ongoing session per user.** Each user's board runs its own agent process
+and keeps ONE session per engine that every task on that board continues, so
+the agent remembers that user's earlier jobs and answers. Its id is saved in
+`.local-<name>/agents/<engine>-session.json` and resumed after a restart. Turns
+take their place one at a time. A continuing task sends only its new messages;
+a new task is sent whole, headed by a rule that it is about only its own job.
+Boards never share a process, a session or a working directory
+(`agents/work`). Settings → AI engine → Start a new session makes a board's agent
+forget.
 
-Each agent's own tools are switched off (Claude: `tools: []`; Codex: no shell,
-read-only sandbox) and every permission request is refused. Its environment is
-an allowlist with no API keys.
-
-For boards run for people on their own accounts, `APPLIEDIN_AGENT_LOGIN=board`
-gives each named board a sign-in of its own under
-`.local-<name>/agents/{claude,codex}` (`./appliedin login --user NAME`). The
-dashboard switches engines live (Settings → AI engine).
-
-`APPLIEDIN_ENGINE=api` brings back the API-key models (`OPENAI_API_KEY`). **If
-the human chooses that, ask them for the key. Never invent one, and never paste
-one into a file you did not read first.**
+**Every board uses the sign-in already on this machine** (Claude Code and Codex
+as the owner is signed in to them), loading none of the account's settings,
+hooks, MCP servers or plugins (Claude: `settingSources: []`, `strictMcpConfig`;
+Codex: every declared server and plugin switched off in `CODEX_CONFIG`). Nothing
+writes into `~/.claude` or `~/.codex` config, and no board can sign the owner
+out. Each agent's own tools are off (Claude: `tools: []`; Codex: no shell,
+read-only sandbox), every permission request is refused, and its environment
+is an allowlist with no API keys. For boards run for people on their own
+accounts, `APPLIEDIN_AGENT_LOGIN=board` gives each named board a sign-in of its
+own (`./appliedin login --user NAME`).
 
 ### 4. The résumé
 
@@ -161,7 +160,6 @@ and `curl http://127.0.0.1:8787/u/<name>/stats`.
 | symptom | cause |
 |---|---|
 | model calls fail with "not signed in for this board" | the board's engine has no login yet: Settings → AI engine → Sign in, or `./appliedin login --user NAME`. Each board signs in separately, on purpose. |
-| `APPLIEDIN_ENGINE=api` and every call fails | the key must be `OPENAI_API_KEY`. `ANTHROPIC_API_KEY` is not used anywhere. |
 | dashboard loads, nothing ever happens | check the deck for **paused**. That flag lives in Redis and survives restarts. |
 | discovery runs, finds nothing | expected if the watchlist is empty, or the company needs `discovery: browser`. |
 | tailoring cannot render a PDF | Tectonic missing, or a LaTeX error in `resume/base.tex`. Render it by hand for the real message. |

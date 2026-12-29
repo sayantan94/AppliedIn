@@ -1,38 +1,28 @@
-"""Which model each stage runs, and how a fresh clone behaves.
-
-The product ships OpenAI-first: one key, one model, every stage. Any stage can be
-pointed elsewhere — LiteLLM takes the provider prefix — and this pins that the
-override actually wins, because a silently-ignored model setting is the kind of
-thing nobody notices until the bill arrives.
-"""
+"""Which agent each stage runs: every AI step goes over ACP, never an API key."""
 
 from core.config import Settings
 
-STAGES = ("scorer", "tailor", "critic", "writer", "relevance")
+STAGES = ("scorer", "tailor", "critic", "writer", "relevance", "fields", "crawler", "import")
 
 
-def test_a_fresh_clone_runs_openai_everywhere():
-    s = Settings(mode="local")
-    assert s.litellm_model == "openai/gpt-5-mini"
+def test_a_fresh_clone_runs_every_stage_on_claude_over_acp():
+    s = Settings()
+    assert s.litellm_model == "acp/claude/general"
     for stage in STAGES:
-        assert s.agent_model(stage) == "openai/gpt-5-mini", stage
+        assert s.agent_model(stage) == f"acp/claude/{stage}", stage
 
 
-def test_cloud_mode_reaches_the_model_through_bedrock():
-    s = Settings(mode="cloud")
-    assert s.litellm_model.startswith("bedrock/")
-
-
-def test_the_orchestrator_setting_moves_every_stage():
-    s = Settings(mode="local", orchestrator_model="anthropic/claude-haiku-4-5")
-    assert s.litellm_model == "anthropic/claude-haiku-4-5"
+def test_one_switch_moves_every_stage_to_codex():
+    s = Settings(engine="codex")
     for stage in STAGES:
-        assert s.agent_model(stage) == "anthropic/claude-haiku-4-5", stage
+        assert s.agent_model(stage) == f"acp/codex/{stage}", stage
 
 
-def test_a_per_stage_override_beats_the_orchestrator():
-    s = Settings(mode="local",
-                 orchestrator_model="openai/gpt-5-mini",
-                 tailor_model="anthropic/claude-sonnet-4-6")
-    assert s.agent_model("tailor") == "anthropic/claude-sonnet-4-6"
-    assert s.agent_model("scorer") == "openai/gpt-5-mini"
+def test_there_is_no_api_key_route():
+    """No setting reaches a provider by key: the model settings are gone."""
+    s = Settings()
+    for gone in ("openai_model", "bedrock_model", "orchestrator_model", "tailor_model",
+                 "scorer_model", "critic_model", "relevance_model", "writer_model"):
+        assert not hasattr(s, gone), gone
+    assert Settings(engine="api").active_engine() == "claude"   # not an option
+    assert Settings(mode="cloud").litellm_model.startswith("acp/")

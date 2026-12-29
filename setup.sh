@@ -57,6 +57,8 @@ say "setup complete."
 # every run, so someone who had already done both was told to do them again, and
 # the message stopped being read at exactly the point it started mattering.
 missing=0
-grep -q '^OPENAI_API_KEY=.\+' .env 2>/dev/null || { warn "put OPENAI_API_KEY in .env"; missing=1; }
+command -v claude >/dev/null 2>&1 || command -v codex >/dev/null 2>&1 || {
+  warn "install Claude Code or Codex and sign in once: every AI step runs on it over ACP"; missing=1; }
+command -v npx >/dev/null 2>&1 || { warn "install Node 20+ (the ACP adapters run through npx)"; missing=1; }
 [ -f resume/base.tex ] || { warn "save your résumé to resume/base.tex (LaTeX)"; missing=1; }
 [ "$missing" -eq 0 ] && say "ready — run ./appliedin start"

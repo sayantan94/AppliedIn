@@ -128,7 +128,7 @@ def _transcribe(pdf: bytes) -> str:
 
     data = base64.b64encode(pdf).decode()
     reply = litellm.completion(
-        model=get_settings().litellm_model,
+        model=get_settings().agent_model("import"),
         messages=[{"role": "user", "content": [
             {"type": "text", "text": _PROMPT + TEMPLATE},
             {"type": "file", "file": {"filename": "resume.pdf",

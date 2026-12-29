@@ -87,37 +87,33 @@ def shared_env() -> dict[str, str]:
 # this at import time gets the answer the product already gives: no phoning home.
 os.environ.setdefault("ANONYMIZED_TELEMETRY", "false")
 
-# Let LiteLLM silently drop sampling params a model rejects instead of 400ing.
-# Reasoning models (gpt-5*, o-series) only accept temperature=1 and reject
-# frequency_penalty/top_p; ADK + browser-use send those defaults. This one flag
-# covers every completion() call and the ADK LiteLlm path alike.
+# LiteLLM is only the plumbing here: every call the pipeline and ADK make goes
+# through its `acp/<engine>` provider to the board's ACP agent (core.acp_llm).
 try:
     import litellm
 
+    # The ACP provider ignores sampling params; dropping them keeps ADK's
+    # defaults from being refused anywhere along the way.
     litellm.drop_params = True
-    # A token-per-minute limit is a queue, not a verdict: OpenAI answers "try
-    # again in 59ms" and we were treating it as a failed screen, degrading to the
-    # keyword filter and telling the owner that scoring and applying would fail.
-    # litellm honours the retry-after it is given, so the wait is the API's, not
-    # a guess of ours. Set here because it covers every completion() call and the
-    # ADK path alike, the same way drop_params does.
-    litellm.num_retries = 4
+    # One retry for an agent that died mid-answer. Not more: an ACP answer can
+    # take minutes, and a refusal to sign in is held by the provider itself.
+    litellm.num_retries = 1
 
-    # And a brake shared by every caller. Retrying inside one call does not help
-    # against a per-minute budget the whole process shares: four lanes each
-    # retrying independently hit the same ceiling four times over. A rate limit
-    # anywhere now pauses everyone, and the pause doubles while limits keep
-    # arriving and decays once they stop.
+    # A brake shared by every caller, so a usage limit hit by one lane pauses
+    # the others instead of each hitting it again.
     from .throttle import install as _install_throttle
 
     _install_throttle()
 
-    # `acp/claude` and `acp/codex`: the board's own signed-in agent (core.acp).
+    # `acp/claude` and `acp/codex`: the agent signed in on this machine (core.acp).
     from .acp_llm import install as _install_acp
 
     _install_acp()
 except Exception:  # litellm always present in practice; never block startup on it
     pass
+
+
+ENGINES = ("claude", "codex")
 
 
 class Settings(BaseSettings):
@@ -152,14 +148,13 @@ class Settings(BaseSettings):
     tailor_queue_url: str = "tailor"
     apply_queue_url: str = "apply"
 
-    # Which AI answers every model call (scoring, tailoring, the critic,
-    # relevance, written answers, import, the crawler):
-    #   claude — the board's own Claude Code login, over ACP (no API key)
-    #   codex  — the board's own Codex login, over ACP (no API key)
-    #   api    — the API-key models below (openai_model, the *_model overrides)
-    # Each board signs its agent in once, in its own config directory, so one
-    # board never sees another's account or history (core.acp). The dashboard
-    # can switch it live (Settings → AI engine). Env: APPLIEDIN_ENGINE.
+    # Which agent answers every model call (scoring, tailoring, the critic,
+    # relevance, written answers, import, the crawler). Every call goes over ACP
+    # to a coding agent signed in on this machine; there is no API-key path.
+    #   claude — Claude Code, through its ACP adapter
+    #   codex  — Codex, through its ACP adapter
+    # The dashboard switches it live (the AI chip in the header). Env:
+    # APPLIEDIN_ENGINE.
     engine: str = "claude"
     # Whose sign-in the engine uses. "shared" (default): the Claude Code and
     # Codex already signed in on this machine, for every board, with nothing to
@@ -167,19 +162,7 @@ class Settings(BaseSettings):
     # Env: APPLIEDIN_AGENT_LOGIN.
     agent_login: str = "shared"
 
-    # LLM, when engine is "api". Every stage runs OpenAI by default — one key to
-    # get started, and one model that is cheap enough to score and tailor a whole backlog. Any stage
-    # can be pointed elsewhere with its own env var (see agent_model below);
-    # LiteLLM handles the provider prefix, so "anthropic/claude-…" or
-    # "openrouter/…" work without code changes.
-    openai_model: str = "openai/gpt-5-mini"
-    # Cloud mode reaches the same class of model through Bedrock.
-    bedrock_model: str = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
-
-    # Which Claude model drives the browser. Orchestration — discovery, scoring,
-    # tailoring, the writer — stays on OpenAI; this is only the hands, and the
-    # hands are the part that has to read a form nobody wrote a rule for.
-    # There is no engine setting: the owner's own Chrome, through a
+    # Which Claude model drives the browser. The owner's own Chrome, through a
     # `claude --chrome` subprocess, is the only way an application is filled.
     # The earlier headless engines were deleted — a driven browser has no history
     # and no sessions, so portals challenge it and a perfectly filled form still
@@ -187,10 +170,7 @@ class Settings(BaseSettings):
     chrome_model: str = "claude-sonnet-5"
 
     def active_engine(self) -> str:
-        """The engine in force: the dashboard's choice, else APPLIEDIN_ENGINE.
-        Cloud mode has no signed-in agent and always uses the API models."""
-        if self.mode != "local":
-            return "api"
+        """The engine in force: the dashboard's choice, else APPLIEDIN_ENGINE."""
         try:
             from .flags import get_flag
 
@@ -198,56 +178,19 @@ class Settings(BaseSettings):
         except Exception:
             chosen = self.engine
         chosen = (chosen or "").strip().lower()
-        return chosen if chosen in ("claude", "codex", "api") else "api"
-
-    def _acp_model(self) -> str:
-        eng = self.active_engine()
-        return f"acp/{eng}" if eng in ("claude", "codex") else ""
-
-    @property
-    def llm_model(self) -> str:
-        """The mode's default model, already a full LiteLLM string."""
-        if acp_model := self._acp_model():
-            return acp_model
-        return self.openai_model if self.mode == "local" else f"bedrock/{self.bedrock_model}"
+        return chosen if chosen in ENGINES else "claude"
 
     @property
     def litellm_model(self) -> str:
-        """Base model for ADK/LiteLLM. The configured orchestrator model wins, so
-        EVERY path — the agent fallback and direct users like the discovery
-        crawler — follows one setting; the mode default is only the fallback.
-        A signed-in engine (claude, codex) wins over every API model string."""
-        return self._acp_model() or self.orchestrator_model or self.llm_model
+        """The model string for a call that names no step."""
+        return self.agent_model("")
 
-    # Base model for ALL orchestration agents (a full LiteLLM string, e.g.
-    # "openai/gpt-4.1-mini"). Empty => the mode default (litellm_model). The
-    # per-agent overrides below win over this. Env: APPLIEDIN_ORCHESTRATOR_MODEL.
-    orchestrator_model: str = ""
-
-    # Per-agent model overrides — mix & match, since each component has different
-    # needs. Full LiteLLM strings (e.g. "openai/gpt-4.1-mini",
-    # "anthropic/claude-haiku-4-5-20251001"). Empty => the orchestrator base.
-    # Env: APPLIEDIN_SCORER_MODEL / _TAILOR_MODEL / _CRITIC_MODEL / _RELEVANCE_MODEL.
-    scorer_model: str = ""
-    tailor_model: str = ""
-    critic_model: str = ""
-    relevance_model: str = ""
-    # The "writer": drafts free-text application answers (why this role, essays)
-    # from the résumé + GitHub + JD. Its own knob so you can spend on writing.
-    writer_model: str = ""
-
-    def agent_model(self, agent: str) -> str:
-        """The LiteLLM model string for one orchestration agent: its own override,
-        else the orchestrator base, else the mode default. `agent` is
-        scorer | tailor | critic | relevance | writer (empty = applier / default)."""
-        override = {
-            "scorer": self.scorer_model, "tailor": self.tailor_model,
-            "critic": self.critic_model, "relevance": self.relevance_model,
-            "writer": self.writer_model,
-        }.get(agent, "")
-        if acp_model := self._acp_model():
-            return acp_model
-        return override or self.orchestrator_model or self.litellm_model
+    def agent_model(self, step: str) -> str:
+        """`acp/<engine>/<step>`: the LiteLLM route to the board's ACP agent
+        (core.acp_llm). The step rides along so the dashboard can show which
+        model answered each one. Steps: relevance, scorer, tailor, critic,
+        writer, fields, crawler, import, gate."""
+        return f"acp/{self.active_engine()}/{step or 'general'}"
 
     # Apply mode default (runtime-overridable from the dashboard — core.flags):
     # "gated" = approve each apply; "auto" = jobs scoring ≥ auto_min_score apply

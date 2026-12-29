@@ -39,12 +39,9 @@ preflight() {
   }
 
   [ -f .env ] || { warn "no .env — run ./appliedin setup"; exit 1; }
-  # Every model call runs on the board's own signed-in Claude or Codex, over ACP
-  # (core.acp), so no key gates startup. Only APPLIEDIN_ENGINE=api needs one.
-  if grep -q '^APPLIEDIN_ENGINE=api' .env; then
-    grep -q '^OPENAI_API_KEY=.\+' .env || {
-      warn "APPLIEDIN_ENGINE=api needs OPENAI_API_KEY in .env"; exit 1; }
-  fi
+  # Every model call runs on Claude Code or Codex over ACP (core.acp): no key.
+  command -v claude >/dev/null 2>&1 || command -v codex >/dev/null 2>&1 || {
+    warn "install Claude Code or Codex and sign in once — every AI step runs on it"; exit 1; }
   command -v npx >/dev/null 2>&1 || \
     warn "no Node.js (npx) — the Claude and Codex engines need it; install Node 20+"
 

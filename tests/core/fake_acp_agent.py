@@ -34,14 +34,18 @@ record(env=sorted(os.environ), cwd=os.getcwd())
 while (msg := read()) is not None:
     method, rid = msg.get("method"), msg.get("id")
     if method == "initialize":
-        send({"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": 1,
-                                                      "agentCapabilities": {}}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": 1, "agentCapabilities": {
+            "loadSession": True, "sessionCapabilities": {"resume": {}}}}})
+    elif method == "session/resume":
+        record(resumed=msg["params"]["sessionId"])
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif method == "session/new":
         if os.environ.get("FAKE_ACP_SIGNED_OUT"):
             send({"jsonrpc": "2.0", "id": rid,
                   "error": {"code": -32000, "message": "Authentication required"}})
             continue
         sessions += 1
+        record(new=f"s{sessions}")
         send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": f"s{sessions}"}})
     elif method == "session/prompt":
         sid = msg["params"]["sessionId"]

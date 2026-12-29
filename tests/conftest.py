@@ -32,8 +32,20 @@ def _isolate_owner_config(monkeypatch):
     # The suite is offline: no test may start a signed-in agent (core.acp), and
     # no test may read the engine a live board chose on its dashboard. Tests
     # that are about the engine choice set it themselves.
-    monkeypatch.setenv("APPLIEDIN_ENGINE", "api")
+    monkeypatch.setenv("APPLIEDIN_ENGINE", "claude")
     try:
+        from core import acp as _acp
+
+        _real_cmd = _acp._adapter_cmd
+
+        def _offline(engine):
+            # Only a test's own stand-in agent may start (APPLIEDIN_ACP_*_CMD).
+            import os as _os
+            if _os.environ.get(f"APPLIEDIN_ACP_{engine.upper()}_CMD"):
+                return _real_cmd(engine)
+            raise _acp.EngineUnavailable("tests are offline: no real ACP agent")
+
+        monkeypatch.setattr(_acp, "_adapter_cmd", _offline)
         from core import flags as _flags
 
         _real_get_flag = _flags.get_flag
