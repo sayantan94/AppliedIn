@@ -19,12 +19,23 @@ TIMEOUT = 240
 def subscription_env() -> dict[str, str]:
     # Claude otherwise gives API keys priority over the user's subscription.
     # Keep its OAuth token/keychain login, while excluding paid-provider routing.
-    blocked = {"CLAUDECODE", "CLAUDE_CODE_BARE", "CLAUDE_CODE_API_KEY"}
-    return {
+    # CLAUDE_CODE_OAUTH_TOKEN too: a token in the shared environment would sign
+    # every board in as the same account, whoever's board it is.
+    blocked = {"CLAUDECODE", "CLAUDE_CODE_BARE", "CLAUDE_CODE_API_KEY", "CLAUDE_CONFIG_DIR",
+               "CLAUDE_CODE_OAUTH_TOKEN"}
+    env = {
         key: value
         for key, value in os.environ.items()
         if not key.startswith(("ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_USE_")) and key not in blocked
     }
+    # The board's own Claude login (core.acp), never the owner's personal one or
+    # another board's: the search runs as whoever signed this board in.
+    from core import acp
+
+    acp.prepare("claude")
+    env["CLAUDE_CONFIG_DIR"] = str(acp.home("claude"))
+    env["ENABLE_CLAUDEAI_MCP_SERVERS"] = "false"
+    return env
 
 
 def require_subscription(env: dict, cwd: str) -> None:
@@ -50,8 +61,9 @@ def require_subscription(env: dict, cwd: str) -> None:
         or status.get("apiProvider") != "firstParty"
     ):
         raise ValueError(
-            "Career Ops search needs your Claude subscription login. "
-            "Run claude auth login and sign in with your subscribed account, then retry."
+            "Career Ops search needs this board's Claude subscription login. "
+            "Sign Claude in under Settings → AI engine (or run "
+            "`appliedin login --engine claude`), then retry."
         )
 
 

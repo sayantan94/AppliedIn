@@ -4891,3 +4891,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .group-who .gc-role { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .group-who .btn { padding: 3px 9px; font-size: 11.5px; }
 .group-note { font-size: 12px; color: var(--muted); }
+
+/* Settings → AI engine: one row per engine, this board's sign-in only. */
+.engine-row { display: flex; align-items: center; gap: 6px; padding: 4px 0; }
+.engine-row .engine-name { min-width: 58px; font-weight: 600; }
+.engine-row .menu-field-note { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.engine-row.on .engine-name::before { content: "● "; color: var(--accent, currentColor); }

@@ -11,7 +11,7 @@ AGENTS.md is right.
 **If you are asked to set this repo up and start the server**, follow
 [AGENTS.md → Setup](AGENTS.md#setup-set-this-repo-up-and-start-the-server) exactly.
 It is scripted end to end through a single entry point, `./appliedin`. Ask the
-human for the three things only they have (an OpenAI key, their résumé at
+human for the three things only they have (a Claude or Codex sign-in, their résumé at
 `resume/base.tex`, and a company or two to watch) rather than inventing values,
 and verify each step before moving to the next.
 

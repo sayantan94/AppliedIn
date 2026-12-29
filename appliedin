@@ -39,11 +39,14 @@ preflight() {
   }
 
   [ -f .env ] || { warn "no .env — run ./appliedin setup"; exit 1; }
-  # Orchestration (discovery, scoring, tailoring, the writer) runs on OpenAI, so
-  # this is the key that actually gates startup. Applying uses the Claude Code
-  # CLI's own subscription session, never an API key.
-  grep -q '^OPENAI_API_KEY=.\+' .env || {
-    warn "paste your key into .env (OPENAI_API_KEY=...) and try again"; exit 1; }
+  # Every model call runs on the board's own signed-in Claude or Codex, over ACP
+  # (core.acp), so no key gates startup. Only APPLIEDIN_ENGINE=api needs one.
+  if grep -q '^APPLIEDIN_ENGINE=api' .env; then
+    grep -q '^OPENAI_API_KEY=.\+' .env || {
+      warn "APPLIEDIN_ENGINE=api needs OPENAI_API_KEY in .env"; exit 1; }
+  fi
+  command -v npx >/dev/null 2>&1 || \
+    warn "no Node.js (npx) — the Claude and Codex engines need it; install Node 20+"
 
   # Warnings, not blockers: everything up to the apply works without these.
   # Each person's résumé is added from the dashboard and kept in their own

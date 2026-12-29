@@ -38,11 +38,34 @@ log = get_logger(__name__)
 _SKILLS = Path(__file__).parent / "skills"
 
 
-def _model(agent: str = "") -> LiteLlm:
+def _current_model(agent: str = "") -> str:
     # APPLIEDIN_ADK_MODEL is a blanket override for every agent; otherwise each
     # agent uses its own model (agent_model) so you can mix & match.
-    model = os.environ.get("APPLIEDIN_ADK_MODEL") or get_settings().agent_model(agent)
-    return LiteLlm(model=model)
+    return os.environ.get("APPLIEDIN_ADK_MODEL") or get_settings().agent_model(agent)
+
+
+class _LiveLiteLlm(LiteLlm):
+    """A LiteLlm that asks which model to use on every call, not once at import.
+
+    The agents below are built when this module is imported, and the engine is
+    something the owner switches on the dashboard while the daemon runs (Claude,
+    Codex, or the API models). Bound at import, a switch would reach discovery
+    and the writer at once and the scorer and tailor only after a restart."""
+
+    agent_key: str = ""
+
+    async def generate_content_async(self, llm_request, stream: bool = False):
+        current = _current_model(self.agent_key)
+        self.model = current
+        llm_request.model = current
+        async for response in super().generate_content_async(llm_request, stream=stream):
+            yield response
+
+
+def _model(agent: str = "") -> LiteLlm:
+    m = _LiveLiteLlm(model=_current_model(agent))
+    m.agent_key = agent   # after construction: LiteLlm forwards init kwargs to litellm
+    return m
 
 
 def save_tailored_resume(tailored_latex: str, tool_context: ToolContext) -> dict:

@@ -111,6 +111,11 @@ try:
     from .throttle import install as _install_throttle
 
     _install_throttle()
+
+    # `acp/claude` and `acp/codex`: the board's own signed-in agent (core.acp).
+    from .acp_llm import install as _install_acp
+
+    _install_acp()
 except Exception:  # litellm always present in practice; never block startup on it
     pass
 
@@ -147,8 +152,18 @@ class Settings(BaseSettings):
     tailor_queue_url: str = "tailor"
     apply_queue_url: str = "apply"
 
-    # LLM. Every stage runs OpenAI by default — one key to get started, and one
-    # model that is cheap enough to score and tailor a whole backlog. Any stage
+    # Which AI answers every model call (scoring, tailoring, the critic,
+    # relevance, written answers, import, the crawler):
+    #   claude — the board's own Claude Code login, over ACP (no API key)
+    #   codex  — the board's own Codex login, over ACP (no API key)
+    #   api    — the API-key models below (openai_model, the *_model overrides)
+    # Each board signs its agent in once, in its own config directory, so one
+    # board never sees another's account or history (core.acp). The dashboard
+    # can switch it live (Settings → AI engine). Env: APPLIEDIN_ENGINE.
+    engine: str = "claude"
+
+    # LLM, when engine is "api". Every stage runs OpenAI by default — one key to
+    # get started, and one model that is cheap enough to score and tailor a whole backlog. Any stage
     # can be pointed elsewhere with its own env var (see agent_model below);
     # LiteLLM handles the provider prefix, so "anthropic/claude-…" or
     # "openrouter/…" work without code changes.
@@ -166,17 +181,38 @@ class Settings(BaseSettings):
     # does not go out.
     chrome_model: str = "claude-sonnet-5"
 
+    def active_engine(self) -> str:
+        """The engine in force: the dashboard's choice, else APPLIEDIN_ENGINE.
+        Cloud mode has no signed-in agent and always uses the API models."""
+        if self.mode != "local":
+            return "api"
+        try:
+            from .flags import get_flag
+
+            chosen = get_flag("engine", "") or self.engine
+        except Exception:
+            chosen = self.engine
+        chosen = (chosen or "").strip().lower()
+        return chosen if chosen in ("claude", "codex", "api") else "api"
+
+    def _acp_model(self) -> str:
+        eng = self.active_engine()
+        return f"acp/{eng}" if eng in ("claude", "codex") else ""
+
     @property
     def llm_model(self) -> str:
         """The mode's default model, already a full LiteLLM string."""
+        if acp_model := self._acp_model():
+            return acp_model
         return self.openai_model if self.mode == "local" else f"bedrock/{self.bedrock_model}"
 
     @property
     def litellm_model(self) -> str:
         """Base model for ADK/LiteLLM. The configured orchestrator model wins, so
         EVERY path — the agent fallback and direct users like the discovery
-        crawler — follows one setting; the mode default is only the fallback."""
-        return self.orchestrator_model or self.llm_model
+        crawler — follows one setting; the mode default is only the fallback.
+        A signed-in engine (claude, codex) wins over every API model string."""
+        return self._acp_model() or self.orchestrator_model or self.llm_model
 
     # Base model for ALL orchestration agents (a full LiteLLM string, e.g.
     # "openai/gpt-4.1-mini"). Empty => the mode default (litellm_model). The
@@ -204,6 +240,8 @@ class Settings(BaseSettings):
             "critic": self.critic_model, "relevance": self.relevance_model,
             "writer": self.writer_model,
         }.get(agent, "")
+        if acp_model := self._acp_model():
+            return acp_model
         return override or self.orchestrator_model or self.litellm_model
 
     # Apply mode default (runtime-overridable from the dashboard — core.flags):

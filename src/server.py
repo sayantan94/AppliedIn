@@ -567,10 +567,25 @@ def create_app() -> FastAPI:
                        "detail": "Base résumé available." if has_resume else
                        "Upload your résumé (Settings → Replace résumé) before "
                        "preparing jobs."})
-        has_key = bool(os.environ.get("OPENAI_API_KEY") or getattr(settings, "openai_api_key", ""))
-        checks.append({"name": "Model access", "state": "ready" if has_key else "action",
-                       "detail": "API key configured; validity is checked on use." if has_key else
-                       "Add OPENAI_API_KEY to .env and restart AppliedIn."})
+        engine = settings.active_engine()
+        if engine == "api":
+            has_key = bool(os.environ.get("OPENAI_API_KEY")
+                           or getattr(settings, "openai_api_key", ""))
+            checks.append({"name": "Model access", "state": "ready" if has_key else "action",
+                           "detail": "API key configured; validity is checked on use."
+                           if has_key else "Add OPENAI_API_KEY to .env, or sign in to Claude "
+                           "or Codex under Settings → AI engine."})
+        else:
+            from core import acp
+
+            st = acp.status(engine)
+            label = acp.ENGINES[engine].label
+            checks.append({"name": "Model access",
+                           "state": "ready" if st.get("signed_in") else "action",
+                           "detail": f"{label} signed in for this board"
+                           + (f" ({st['account']})." if st.get("account") else ".")
+                           if st.get("signed_in") else
+                           f"Sign {label} in for this board under Settings → AI engine."})
         render = bool(shutil.which("tectonic"))
         checks.append({"name": "PDF rendering", "state": "ready" if render else "action",
                        "detail": "PDF renderer installed." if render else
@@ -2539,6 +2554,49 @@ def create_app() -> FastAPI:
             return {"ok": True, **mail_codes.public(secrets)}
         return mail_codes.save(secrets, str(body.get("email") or ""),
                                str(body.get("app_password") or ""), str(body.get("host") or ""))
+
+    @app.get("/engine")
+    def engine_state():
+        """Which AI answers this board, and whether each engine is signed in.
+        Each board has its own sign-in (core.acp); nothing here is shared."""
+        from core import acp
+
+        return {"active": settings.active_engine(),
+                "engines": [acp.status(name) for name in acp.ENGINES]}
+
+    @app.post("/actions/engine")
+    def set_engine(body: dict):
+        """Switch this board between Claude, Codex, and the API-key models."""
+        from core import acp
+        from core.flags import set_flag
+
+        name = str((body or {}).get("engine") or "").strip().lower()
+        if name not in (*acp.ENGINES, "api"):
+            return {"ok": False, "error": f"Unknown engine {name!r}."}
+        if name in acp.ENGINES and not acp.status(name).get("signed_in"):
+            return {"ok": False, "error": f"Sign {acp.ENGINES[name].label} in for this "
+                                          "board first."}
+        set_flag("engine", name)
+        acp.close_all()
+        return {"ok": True, "active": settings.active_engine()}
+
+    @app.post("/actions/engine-login")
+    def engine_login(body: dict):
+        """Start the engine's own browser sign-in, into this board's directory.
+        The dashboard polls /engine until it reports signed in."""
+        from core import acp
+
+        body = body or {}
+        name = str(body.get("engine") or "").strip().lower()
+        if name not in acp.ENGINES:
+            return {"ok": False, "error": f"Unknown engine {name!r}."}
+        if body.get("logout"):
+            acp.logout(name)
+            return {"ok": True, **acp.status(name)}
+        if not acp.status(name).get("installed"):
+            return {"ok": False, "error": f"Install the {acp.ENGINES[name].cli} CLI first."}
+        acp.start_login(name)
+        return {"ok": True, "started": True}
 
     @app.post("/actions/skip/{pk:path}")
     def skip(pk: str):

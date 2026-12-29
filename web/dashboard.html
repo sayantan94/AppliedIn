@@ -255,6 +255,16 @@
                   <div class="menu-field-note mono" id="m-workday-accounts-t"></div>
                   <ul class="wd-accounts" id="m-workday-accounts"></ul>
                 </form>
+                <button class="menu-item" id="m-engine"
+                  title="Which AI scores, tailors and writes for this board. Claude and Codex run on this board's own sign-in, no API key.">
+                  <span>AI engine</span>
+                  <span class="menu-state mono" id="m-engine-state">…</span>
+                </button>
+                <div class="menu-field" id="m-engine-form" hidden>
+                  <div class="menu-field-note">This board signs in on its own. Another board on this machine never sees this sign-in, its history, or its files.</div>
+                  <div id="m-engine-list"></div>
+                  <div class="menu-field-note mono" id="m-engine-note"></div>
+                </div>
                 <button class="menu-item" id="m-mail"
                   title="Some portals email a one-time code mid-application. Connect the inbox they go to and the code is read and typed for you.">
                   <span>Read emailed codes</span>

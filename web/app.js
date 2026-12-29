@@ -698,6 +698,14 @@ function renderMenuState() {
     wd.className = "menu-state mono " + (state.workday ? "on" : "");
     $("#m-workday-pw-form").hidden = !state.workday;
   }
+  const eng = $("#m-engine-state");
+  if (eng && state.engine) {
+    const active = state.engine.active;
+    const g = (state.engine.engines || []).find((x) => x.engine === active);
+    const ready = active === "api" || (g && g.signed_in);
+    eng.textContent = (ENGINE_LABEL[active] || active).toLowerCase() + (ready ? "" : " · sign in");
+    eng.className = "menu-state mono " + (ready ? "on" : "warn");
+  }
   const mail = $("#m-mail-state");
   if (mail) {
     const m = state.mail || {};
@@ -5350,6 +5358,75 @@ async function removeMail() {
   if (r && r.ok) { state.mail = r; toast("Disconnected. Codes go back to being typed by you."); }
   renderMenuState();
 }
+/* The AI engine. Claude and Codex each sign in per board (their own config
+   directory on disk), so the list shows this board's sign-ins and nobody else's. */
+const ENGINE_LABEL = { claude: "Claude", codex: "Codex", api: "API key" };
+async function loadEngine() {
+  if (DEMO) return;
+  try {
+    state.engine = await fetch(api("/engine"), { headers: auth.header() }).then((x) => x.json());
+  } catch { return; }
+  renderEngine();
+  renderMenuState();
+}
+function renderEngine() {
+  const list = $("#m-engine-list");
+  const e = state.engine;
+  if (!list || !e) return;
+  const rows = (e.engines || []).map((g) => {
+    const on = e.active === g.engine;
+    const who = g.signed_in ? (g.account ? `signed in · ${esc(g.account)}` : "signed in")
+                            : (g.installed ? "not signed in" : `install the ${g.engine} CLI`);
+    return `<div class="engine-row${on ? " on" : ""}">
+      <span class="engine-name">${ENGINE_LABEL[g.engine] || esc(g.engine)}</span>
+      <span class="menu-field-note mono">${who}</span>
+      ${g.signed_in
+        ? `<button type="button" class="btn" data-engine-out="${g.engine}">Sign out</button>
+           <button type="button" class="btn${on ? " primary" : ""}" data-engine-use="${g.engine}" ${on ? "disabled" : ""}>${on ? "In use" : "Use"}</button>`
+        : `<button type="button" class="btn" data-engine-in="${g.engine}" ${g.installed ? "" : "disabled"}>Sign in</button>`}
+    </div>`;
+  });
+  const apiOn = e.active === "api";
+  rows.push(`<div class="engine-row${apiOn ? " on" : ""}">
+      <span class="engine-name">API key</span>
+      <span class="menu-field-note mono">OPENAI_API_KEY in .env</span>
+      <button type="button" class="btn${apiOn ? " primary" : ""}" data-engine-use="api" ${apiOn ? "disabled" : ""}>${apiOn ? "In use" : "Use"}</button>
+    </div>`);
+  list.innerHTML = rows.join("");
+}
+let enginePoll = null;
+async function engineAction(ev) {
+  const b = ev.target.closest("button");
+  if (!b || demoGuard()) return;
+  ev.stopPropagation();
+  const note = $("#m-engine-note");
+  if (b.dataset.engineUse) {
+    const r = await post("/actions/engine", { engine: b.dataset.engineUse });
+    if (r && r.ok) toast(`${ENGINE_LABEL[r.active]} now answers for this board.`);
+    else toast((r && r.error) || "Could not switch.");
+  } else if (b.dataset.engineIn) {
+    const name = b.dataset.engineIn;
+    const r = await post("/actions/engine-login", { engine: name });
+    if (!(r && r.ok)) { toast((r && r.error) || "Could not start sign-in."); return; }
+    note.textContent = `Finish signing ${ENGINE_LABEL[name]} in, in the browser window that opened…`;
+    clearInterval(enginePoll);
+    let tries = 0;
+    enginePoll = setInterval(async () => {
+      await loadEngine();
+      const g = (state.engine?.engines || []).find((x) => x.engine === name);
+      if ((g && g.signed_in) || ++tries > 100) {
+        clearInterval(enginePoll);
+        note.textContent = g && g.signed_in ? `${ENGINE_LABEL[name]} signed in for this board.` : "Sign-in did not finish.";
+      }
+    }, 3000);
+    return;
+  } else if (b.dataset.engineOut) {
+    await post("/actions/engine-login", { engine: b.dataset.engineOut, logout: true });
+    toast(`${ENGINE_LABEL[b.dataset.engineOut]} signed out of this board.`);
+  }
+  await loadEngine();
+}
+
 function openMailSetup() {
   const menu = $("#menu");
   if (menu) { menu.hidden = false; $("#menu-btn")?.setAttribute("aria-expanded", "true"); }
@@ -7314,6 +7391,13 @@ function wire() {
     form.hidden = !form.hidden;
     if (!form.hidden) $("#m-mail-email").focus();
   });
+  $("#m-engine").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const form = $("#m-engine-form");
+    form.hidden = !form.hidden;
+    if (!form.hidden) loadEngine();
+  });
+  $("#m-engine-list").addEventListener("click", engineAction);
   $("#m-mail-form").addEventListener("submit", saveMail);
   $("#m-mail-remove").addEventListener("click", removeMail);
   $("#m-workday-pw-show").addEventListener("click", toggleWorkdayPwShown);
@@ -7378,6 +7462,7 @@ async function boot() {
   loadTracker();
   loadQueue();   // the workbar badge needs a first read; after this it only
                  // refreshes on events, or every 3s while the panel is open
+  loadEngine();  // the Settings menu shows which AI answers, and if it is signed in
   if (!DEMO) {
     // The finish receipt survives a reload: the server's scan log knows a run
     // just ended even when this page was not open to watch it happen.

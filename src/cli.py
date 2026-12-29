@@ -509,7 +509,12 @@ def main(argv: list[str] | None = None) -> None:
     # Every command that touches an instance takes --user, because the user is
     # how an instance is identified: `stop` without it would stop whichever one
     # a bare command means instead.
-    for parser in (st, r, *[sub.add_parser(n) for n in
+    lg = sub.add_parser("login", help="sign this user's board in to Claude or Codex "
+                                      "(its own login, never shared with another board)")
+    lg.add_argument("--engine", choices=("claude", "codex"), default="claude")
+    lg.add_argument("--logout", action="store_true")
+    lg.add_argument("--status", action="store_true", help="only report the sign-in")
+    for parser in (st, r, lg, *[sub.add_parser(n) for n in
                             ("stop", "status", "logs", "discover", "work", "run")]):
         parser.add_argument("--user", default=None,
                             help="whose instance this is about (see `appliedin users`). "
@@ -586,6 +591,23 @@ def main(argv: list[str] | None = None) -> None:
         return
     if args.cmd == "logs":  # streams to the terminal, not JSON
         logs()
+        return
+    if args.cmd == "login":
+        import subprocess
+
+        from core import acp
+
+        if args.logout:
+            acp.logout(args.engine)
+        elif not args.status:
+            acp.prepare(args.engine)
+            # Interactive: the CLI opens the browser and may ask to paste a code.
+            subprocess.run(acp.login_cmd(args.engine), env=acp._base_env(args.engine),
+                           cwd=str(acp.workdir()))
+        out = {**acp.status(args.engine), "config_dir": str(acp.home(args.engine))}
+        if instance:
+            out["instance"] = instance
+        print(json.dumps(out, indent=2, default=str))
         return
     if args.cmd == "start":
         out = start(no_discover=args.no_discover)

@@ -111,10 +111,14 @@ def test_environment_keeps_oauth_but_removes_api_keys_and_provider_overrides(mon
         "CLAUDECODE",
     ):
         monkeypatch.setenv(name, "must-not-be-used")
-    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "subscription-token")
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "someone-elses-token")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/Users/someone/.claude")
     env = cs.subscription_env()
     assert "must-not-be-used" not in env.values()
-    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "subscription-token"
+    # The board's own login, never a token or config dir shared across boards.
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in env
+    from core import acp
+    assert env["CLAUDE_CONFIG_DIR"] == str(acp.home("claude"))
 
 
 @pytest.mark.parametrize(

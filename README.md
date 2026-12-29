@@ -35,10 +35,10 @@ every submission.
 > Start with one job URL. You can see a tailored resume before configuring
 > discovery or browser automation.
 
-> ⚠️ **Important:** the complete workflow needs an OpenAI API key for discovery,
-> scoring, and resume tailoring, plus an active direct Claude
-> subscription (Pro, Max, Team, or Enterprise) for the Chrome agent that fills
-> and submits applications.
+> ⚠️ **Important:** no API key is needed. Discovery, scoring and resume
+> tailoring run on your own Claude Code or Codex sign-in over ACP (the Agent
+> Client Protocol), and the Chrome agent that fills and submits applications
+> needs an active direct Claude subscription (Pro, Max, Team, or Enterprise).
 
 ## Agentic workflow at a glance
 
@@ -71,7 +71,7 @@ optional and can be enabled later.
 
 | For | Required |
 | --- | --- |
-| Dashboard, scoring, and resume tailoring | macOS or Linux, an OpenAI API key, Redis, and a self-contained LaTeX resume |
+| Dashboard, scoring, and resume tailoring | macOS or Linux, Node 20+, Claude Code or Codex signed in to your subscription, Redis, and a self-contained LaTeX resume |
 | Automatic application submission | Everything above, plus Chrome or Edge, Claude Code, the Claude browser extension, and an active direct Claude subscription: Pro, Max, Team, or Enterprise |
 | Development | Python 3.12; `uv` is installed by the setup script |
 
@@ -81,7 +81,7 @@ package manager before continuing.
 
 In short:
 
-- **OpenAI API key:** required to discover, score, and tailor resumes.
+- **Claude or Codex sign-in:** discovers, scores, and tailors resumes. No API key.
 - **Claude subscription:** required to fill and submit applications in Chrome.
 
 ### 1. Clone and install
@@ -98,21 +98,31 @@ Installs Python 3.12, the project dependencies, and the local tooling it can
 detect. `./appliedin` is the only script you need: `start` runs setup for you
 whenever the dependencies have moved.
 
-### 2. Add your OpenAI API key
-
-Open `.env` and replace the placeholder:
+### 2. Choose and sign in the AI engine
 
 ```dotenv
-OPENAI_API_KEY=sk-your-key-here
+APPLIEDIN_ENGINE=claude        # or codex; `api` uses OPENAI_API_KEY instead
 APPLIEDIN_APPLY_MODE=gated
 ```
+
+Each board signs its engine in once, from the dashboard (Settings → AI engine →
+Sign in) or the terminal:
+
+```bash
+./appliedin login --user alex                  # Claude
+./appliedin login --user alex --engine codex   # Codex
+```
+
+The sign-in is that board's alone. It lives in `.local-alex/agents/`, never in
+your personal `~/.claude` or `~/.codex`, and another board on the same machine
+cannot see it, its history, or its files. Switch between Claude and Codex at any
+time from Settings → AI engine.
 
 `gated` is the safe default: roles are scored and resumes are tailored, but
 nothing is submitted until you approve it.
 
-Only the OpenAI key is required for the tailoring-only first run. The full
-application workflow also requires Claude Code and an active direct Claude
-subscription.
+The full application workflow also requires Claude Code and an active direct
+Claude subscription for the Chrome agent.
 
 ### 3. Start AppliedIn
 
@@ -613,7 +623,8 @@ The most useful environment variables are:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | required | scoring, tailoring, critique, and writing |
+| `APPLIEDIN_ENGINE` | `claude` | `claude` or `codex` (signed in per board, over ACP), or `api` |
+| `OPENAI_API_KEY` | unset | only for `APPLIEDIN_ENGINE=api` |
 | `APPLIEDIN_APPLY_MODE` | `gated` | `gated`, `auto`, or `assisted` |
 | `APPLIEDIN_AUTO_MIN_SCORE` | `8` | minimum score for automatic submission |
 | `APPLIEDIN_GITHUB` | shipped `github:` line | your GitHub profile, read by the tailor |
@@ -759,7 +770,7 @@ the repository so other agent builders can find it.
 Using Claude Code, Codex or another coding agent? Point it at this repo and ask
 it to **"set this repo up and start the server"**. [AGENTS.md](AGENTS.md) scripts
 that end to end, so the agent installs what is missing, asks you for the three
-things only you have (your OpenAI key, your resume, a company or two), starts the
+things only you have (your Claude or Codex sign-in, your resume, a company or two), starts the
 daemon, and checks it is actually up.
 
 [AGENTS.md](AGENTS.md) is also the guide for changing the code: where things live,

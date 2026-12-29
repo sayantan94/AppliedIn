@@ -5,8 +5,8 @@ installing and using it; this covers where things live, how to extend them, and
 the failures that are expensive to rediscover.
 
 **Asked to set it up and start the server? Go straight to [Setup](#setup-set-this-repo-up-and-start-the-server).**
-It is scripted end to end; the only things you need from the human are an API key,
-a résumé and a company or two.
+It is scripted end to end; the only things you need from the human are a Claude or
+Codex sign-in, a résumé and a company or two.
 
 The one rule that outranks the rest: **an application is sent under a real
 person's name and cannot be recalled.** A missed application costs an
@@ -21,9 +21,9 @@ This is the most common thing you will be asked, and it is fully scripted, so
 follow it rather than improvising. Work through the steps in order and verify each
 one before the next. Do not run them all at once and hope.
 
-Steps 3 to 5 need things only the human has: an API key, their résumé, and which
-companies they care about. **Ask for those. Never invent them**, and never write a
-key into a file you have not read first.
+Steps 3 to 5 need things only the human has: their Claude or Codex sign-in, their
+résumé, and which companies they care about. **Ask for those. Never invent them**,
+and never write a key into a file you have not read first.
 
 There is exactly one entry point, `./appliedin`. If you find yourself reaching for
 another script, you are looking at stale instructions.
@@ -55,24 +55,32 @@ refuses API-key auth. Discovery, scoring and tailoring all work without it, so
 this is a warning rather than a blocker. Say which of the two situations they are
 in rather than letting them find out at the first apply.
 
-### 3. The API key
+### 3. The AI engine (no API key)
 
-Setup copies `.env.example` to `.env`. It needs one line filled in:
+Every model call (scoring, tailoring, the critic, relevance, written answers,
+résumé import, the crawler) goes to a coding agent over ACP, the Agent Client
+Protocol: Claude Code (`APPLIEDIN_ENGINE=claude`, the default) or Codex
+(`codex`). It runs on the person's own subscription. `core/acp.py` holds the
+client and `core/acp_llm.py` the LiteLLM provider `acp/<engine>` that every
+existing call goes through.
 
-```
-OPENAI_API_KEY=sk-...
-```
+**Each board signs in on its own.** Its agents keep their login, settings and
+history under `.local-<name>/agents/{claude,codex}` (`CLAUDE_CONFIG_DIR`,
+`CODEX_HOME`), start in an empty `agents/work`, get an allowlisted environment
+with no API keys, and run every task in a fresh session that is closed after.
+The agent's own tools are switched off (Claude: `tools: []`; Codex: no shell,
+read-only sandbox) and every permission request is refused. One board never
+sees another's account, memory or files. Do not point two boards at one config
+directory, and do not put `CLAUDE_CODE_OAUTH_TOKEN` in the shared `.env`.
 
-That is the key that gates startup, because orchestration (discovery, scoring,
-tailoring, the writer) runs on OpenAI by default.
+The human signs each board in once, under Settings → AI engine, or with
+`./appliedin login --user NAME [--engine codex]`. The dashboard switches
+engines live. Node 20+ is needed: the adapters run through `npx`, pinned in
+`core/acp.py`.
 
-`ANTHROPIC_API_KEY` is **not** what makes applying work, which is the mistake to
-head off: applying goes through the Claude CLI's own subscription session, never
-an API key. The commented line in `.env.example` is only for pointing an
-individual stage at an Anthropic model through LiteLLM, which is optional.
-
-**Ask the human for the key. Never invent one, and never paste one into a file
-you did not read first.**
+`APPLIEDIN_ENGINE=api` brings back the API-key models (`OPENAI_API_KEY`). **If
+the human chooses that, ask them for the key. Never invent one, and never paste
+one into a file you did not read first.**
 
 ### 4. The résumé
 
@@ -147,7 +155,8 @@ and `curl http://127.0.0.1:8787/u/<name>/stats`.
 
 | symptom | cause |
 |---|---|
-| `paste your key into .env` and they already did | the key must be `OPENAI_API_KEY`. `ANTHROPIC_API_KEY` is not used anywhere. |
+| model calls fail with "not signed in for this board" | the board's engine has no login yet: Settings → AI engine → Sign in, or `./appliedin login --user NAME`. Each board signs in separately, on purpose. |
+| `APPLIEDIN_ENGINE=api` and every call fails | the key must be `OPENAI_API_KEY`. `ANTHROPIC_API_KEY` is not used anywhere. |
 | dashboard loads, nothing ever happens | check the deck for **paused**. That flag lives in Redis and survives restarts. |
 | discovery runs, finds nothing | expected if the watchlist is empty, or the company needs `discovery: browser`. |
 | tailoring cannot render a PDF | Tectonic missing, or a LaTeX error in `resume/base.tex`. Render it by hand for the real message. |

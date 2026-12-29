@@ -29,6 +29,18 @@ def _isolate_owner_config(monkeypatch):
 
     for key in [k for k in os.environ if k.startswith("APPLIEDIN_")]:
         monkeypatch.delenv(key, raising=False)
+    # The suite is offline: no test may start a signed-in agent (core.acp), and
+    # no test may read the engine a live board chose on its dashboard. Tests
+    # that are about the engine choice set it themselves.
+    monkeypatch.setenv("APPLIEDIN_ENGINE", "api")
+    try:
+        from core import flags as _flags
+
+        _real_get_flag = _flags.get_flag
+        monkeypatch.setattr(_flags, "get_flag", lambda name, default="":
+                            default if name == "engine" else _real_get_flag(name, default))
+    except Exception:  # noqa: BLE001
+        pass
     # get_settings() is cached, so a stale instance would outlive the cleanup.
     try:
         from core.config import get_settings
@@ -144,3 +156,15 @@ def _isolate_owner_state(tmp_path, monkeypatch):
         pass
 
     yield
+
+
+@pytest.fixture(autouse=True)
+def _isolate_agent_dirs(tmp_path, monkeypatch):
+    """A board's agent sign-ins live under its local directory (core.acp). No
+    test may create, read or sign out of a real board's agent directory."""
+    try:
+        from core import acp
+
+        monkeypatch.setattr(acp, "agents_dir", lambda: tmp_path / "agents")
+    except Exception:  # noqa: BLE001
+        pass
