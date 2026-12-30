@@ -112,6 +112,13 @@ person's earlier jobs, picks up where it left off after a restart, and never
 sees another board's jobs, résumé or history. The **AI chip** in the header
 switches between Claude and Codex and shows the model each step used.
 
+Click the AI chip to see, for every step (relevance, score, tailor, review,
+written answers, form fields, careers-page reader, résumé import), which engine
+and model last answered it and when. Filling forms in Chrome and company search
+always run on Claude Code. **Start a new session** in the same panel makes that
+board's agent forget its earlier jobs; saved answers, résumé and preferences
+are kept. Tasks on one board take turns in its session, one at a time.
+
 Running boards for other people on their own accounts? Set
 `APPLIEDIN_AGENT_LOGIN=board` and sign each one in:
 `./appliedin login --user alex [--engine codex]`.
@@ -244,6 +251,10 @@ such a board a name without moving anything.
 What every instance still shares:
 
 - **The code and the shipped defaults.**
+- **One Claude Code / Codex sign-in, but never a session.** Every board's AI
+  steps run on the sign-in already on this computer, each in that board's own
+  ongoing session and working folder, so boards draw on the same usage limit
+  but never see each other's jobs, résumés or history.
 - **One Chrome and one Claude subscription.** Every user's applications go
   through the same browser, so employer sign-ins and cookies are common to all of
   them, and they draw on the same usage limit. A crawl in one instance waits for
@@ -423,6 +434,8 @@ Select a role to **Score & tailor** or **Apply**.
 - **Apply** scores, tailors and submits in one press. Only roles that clear your
   minimum match score are submitted, one application per company at a time. You are
   asked only when a form needs an answer you haven't given; those appear in **Needs you**.
+  **Clear all** there skips every job it shows (after asking), the same as pressing
+  Skip on each; with filters on, it clears only what the filters show.
 - Follow progress in the **Applications** tab on the right. Each role moves through
   Score → Tailor → Check → Apply → Submitted, with a timeline of what happened.
   Click an application to open it in the pipeline.
@@ -651,7 +664,8 @@ Every `.local-<name>/` directory, `users.local.yaml`, `.env` and generated resum
 Git.
 
 Local-first does not mean no data leaves your computer. Resume content, job
-descriptions, and relevant context are sent to the model providers you configure.
+descriptions, and relevant context are sent to Anthropic (Claude Code) or OpenAI
+(Codex), whichever engine the board uses, under your own subscription.
 When you approve an application, the browser sends the form and tailored resume
 to the employer. Review the providers' data policies before using real personal
 information.
@@ -698,6 +712,19 @@ or run:
 ```bash
 ./appliedin work
 ```
+
+### AI steps fail with "not signed in"
+
+Every AI step runs on the Claude Code or Codex signed in on this computer.
+Check the one the board uses (the AI chip in the header):
+
+```bash
+claude auth status      # Claude Code
+codex login status      # Codex
+```
+
+Sign in with `claude` or `codex login` if needed, then press **Run now** on the
+role again. Node 20+ must be installed: the ACP adapters run through `npx`.
 
 ### Automatic apply says Claude or Chrome is unavailable
 
